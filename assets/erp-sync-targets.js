@@ -84,22 +84,58 @@ const ERP_CLOUD_SYNC_TARGETS = Object.freeze([
 ]);
 const DEFAULT_CORE_SYNC_KEYS = Object.freeze(ERP_SYNC_TARGETS.filter(target=>target.defaultChecked).map(target=>target.key));
 
+const schedulePendingFolder = Object.freeze({
+    pendingFolder: 'Pending Production Schedule',
+    pendingFolderId: ERP_PENDING_FOLDER_IDS.AUX_PRODUCTION_SCHEDULE,
+    folderPath: 'Drop Folders / Pending Production Schedule',
+    archiveFolderPath: 'Production Schedule',
+});
+
+// These commands use the native on-demand queue. The physical drop-folder
+// catalog remains the input to the legacy worker and its folder generator.
+const ERP_ON_DEMAND_SYNC_TARGETS = Object.freeze([
+    ['OK_HL_PROD_SCHEDULE', 'OK / HL Production Schedule', '10-PH', 'gnc_00_core_prod_schedule', schedulePendingFolder],
+    ['NC_PROD_SCHEDULE', 'NC Production Schedule', '40-NC', 'gnc_40_nc_prod_schedule', schedulePendingFolder],
+    ['TX_PROD_SCHEDULE', 'TX Production Schedule', '20-TX', 'gnc_20_tx_prod_schedule', schedulePendingFolder],
+    ['INTERCO_PO_SYNC', 'Intercompany PO Sync', '10-PH', 'gnc_00_core_intercompany_po_lines', {}],
+].map(([key, label, farm, tableName, folder]) => Object.freeze({
+    ...folder, key, label, shortLabel: label, farm, tableName, group: 'ON_DEMAND', defaultChecked: false,
+})));
+
+const selectableErpSyncTargets = Object.freeze([...ERP_CLOUD_SYNC_TARGETS, ...ERP_ON_DEMAND_SYNC_TARGETS]);
+
+/**
+ * @param {string[]} [keys] Explicit selections, or the operational defaults.
+ * @returns {object[]} Registered targets in execution order.
+ */
 function selectErpSyncTargets(keys = DEFAULT_CORE_SYNC_KEYS) {
-    if (!Array.isArray(keys) || keys.some(key=>!ERP_CLOUD_SYNC_TARGETS.some(target=>target.key===key))) {
+    if (!Array.isArray(keys) || keys.some(key=>!selectableErpSyncTargets.some(target=>target.key===key))) {
         throw new Error('Unknown ERP target selection.');
     }
-    return ERP_CLOUD_SYNC_TARGETS.filter(target=>keys.includes(target.key));
+    return selectableErpSyncTargets.filter(target=>keys.includes(target.key));
 }
 
+/**
+ * @param {string} key A registered ERP target key.
+ * @returns {object} The matching operational or on-demand target.
+ */
 function getErpSyncTarget(key) {
     return selectErpSyncTargets([key])[0];
 }
 
+/**
+ * @param {string} farm One of the four warehouse codes.
+ * @returns {object[]} Physical folder targets used by the existing farm preset.
+ */
 function getErpSyncTargetsForFarm(farm) {
     if (!Object.values(ERP_FARM_CODES).includes(farm)) throw new Error('Unknown ERP farm.');
     return ERP_CLOUD_SYNC_TARGETS.filter(target=>target.farm===farm || target.farm==='ALL');
 }
 
+/**
+ * @param {Storage} storage Storage for the current ERP target selection.
+ * @returns {string[]} Validated saved keys or the defaults.
+ */
 function readSelectedErpSyncKeys(storage) {
     const stored = storage.getItem(ERP_SELECTION_STORAGE_KEY);
     const keys = stored===null ? DEFAULT_CORE_SYNC_KEYS : JSON.parse(stored);
@@ -107,6 +143,11 @@ function readSelectedErpSyncKeys(storage) {
     return selectErpSyncTargets(migrated).map(target=>target.key);
 }
 
+/**
+ * @param {Storage} storage Storage for the current ERP target selection.
+ * @param {string[]} keys Explicit selected target keys.
+ * @returns {string[]} Validated keys written to storage.
+ */
 function writeSelectedErpSyncKeys(storage, keys) {
     const selected = selectErpSyncTargets(keys).map(target=>target.key);
     storage.setItem(ERP_SELECTION_STORAGE_KEY,JSON.stringify(selected));

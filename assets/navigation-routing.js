@@ -6,6 +6,7 @@ function switchView(viewId, options = {}) {
         return false;
     }
     if (!canAccessView(target)) return openDisplayOnlyNavigation(target, options);
+    if (target === 'grower-inspections' && !prepareStagingProductionRoute()) return false;
     if (denyFieldWorkConsolidationRoute(viewId,options.studioPhase)) return false;
     if (target==='time-cards' && borrowedHelpPreview()) return false;
     if (typeof closeBloomscapesDockCapacity === 'function') closeBloomscapesDockCapacity();
@@ -48,7 +49,7 @@ function mountPrimaryNavigation(context) {
         }
         if (nextViewId === 'drive') mountInventoryExcelFilters('drive');
         updateFooterNavState(nextViewId);
-        if (nextViewId === 'docks') mountDocksFilterDisclosure(targetView);
+        if (nextViewId === 'docks' && !isBloomscapesDriveTour()) mountDocksFilterDisclosure(targetView);
     }
     if (window.__gncOpsPilot && typeof window.__gncOpsPilot.setActiveView === 'function') {
         window.__gncOpsPilot.setActiveView(nextViewId);
@@ -117,7 +118,7 @@ function reusePrimaryNavigation(context) {
     if (nextViewId === 'home') repairHomeDashboardShell('home-warm-reuse');
     if (nextViewId === 'managers' && activeHomeTab === MANAGER_PRODUCTION_SCHEDULE_VIEW) {
         const scheduleRoot = document.getElementById('manager-production-schedule-root');
-        if (scheduleRoot) window.GncProductionSchedule?.mount(scheduleRoot, (payload, signal) => postAppFunctionJson(APP_API_FUNCTION_URL, payload, { timeoutMs: 30000, label: 'Production Schedule', signal }), getSupabaseReadIdentityScope());
+        mountManagerSchedule(scheduleRoot);
     }
     if (nextViewId === 'managers' && activeHomeTab === MANAGER_HR_COMMAND_VIEW) void mountAlphaCommandCenter('hr', document.getElementById('manager-hr-command-root'));
     if (nextViewId === 'shipping') renderPhShipping();

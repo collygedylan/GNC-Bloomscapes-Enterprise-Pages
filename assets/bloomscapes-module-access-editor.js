@@ -62,6 +62,74 @@ async function saveBloomscapesPersonalScopeEditor(form,status,username,owner) {
     finally { if (form.isConnected) button.disabled=false; }
 }
 
+const stagingTableStyles = `
+.schedule-access-scroll {max-height:min(50dvh,420px);overflow:auto;color:#ecfdf5;background:#081c12;border:1px solid #448b65;border-radius:9px}
+.schedule-access-scroll table {width:100%;border-spacing:0}
+.schedule-access-scroll :is(th,td) {padding:8px 10px;white-space:nowrap;text-align:left}
+.schedule-access-scroll thead th {position:sticky;inset-block-start:0;z-index:1;background:#103220}
+[data-schedule-access-matrix] th:first-child {position:sticky;inset-inline-start:0;background:#103220}
+[data-schedule-access-matrix] thead th:first-child {z-index:2}
+.schedule-master-panel {min-width:0;overflow:hidden;padding-block:8px}
+.schedule-master-controls {display:flex;flex-wrap:wrap;gap:8px}
+.schedule-master-form .schedule-master-controls label {display:grid;min-width:130px;gap:4px}
+.schedule-master-form :is(input,select,textarea), .schedule-master-panel select {color:#ecfdf5;background:#103220}
+.schedule-master-panel [data-staging-alias-queue]:not([hidden]) {padding-block:8px}
+.schedule-alias-chip {display:inline-block;margin-inline-end:4px;padding:1px 6px;border:1px solid #448b65;border-radius:999px}
+`;
+
+/** @returns {void} Installs the shared sticky staging table presentation. */
+function installStagingTableStyles() {
+    if (document.getElementById('staging-table-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'staging-table-styles';
+    style.textContent = stagingTableStyles;
+    document.head.append(style);
+}
+
+function scheduleAccessCell(type, subject) {
+    const level = scheduleModuleLevel(type, subject);
+    const flag = level === 'FULL_EDIT' ? 'Y' : 'N';
+    return `<td data-access-level="${level}">${flag} · ${level}</td>`;
+}
+
+/** @param {string} mode Role or user subjects. @param {Array} subjects Current directory subjects.
+ * @returns {string} Fixed grants for the two isolated staging modules. */
+function renderScheduleAccessMatrix(mode, subjects) {
+    const type = mode === 'User' ? 'USER' : 'ROLE';
+    const rows = [...new Set(subjects)].filter(Boolean).sort().map(subject =>
+        `<tr><th scope="row">${esc(subject)}</th>${scheduleAccessCell(type,subject).repeat(2)}</tr>`).join('');
+    return `<div class="schedule-access-scroll" tabindex="0" aria-label="Module and view grants"><table>
+        <thead><tr><th scope="col">${mode}</th>
+        <th scope="col" data-access-key="view_prod_schedule">Production Schedule</th>
+        <th scope="col" data-access-key="view_intercompany_po">Intercompany PO</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="3">Directory has no subjects.</td></tr>'}</tbody></table></div>`;
+}
+
+/** @param {HTMLDialogElement} dialog Directory's shared dialog. @param {object} state Current authorized directory state.
+ * @returns {void} Opens the protected Module & View Access tab. */
+function openScheduleAccessMatrix(dialog, state) {
+    installStagingTableStyles();
+    dialog.innerHTML = `<header><h2>Module &amp; View Access</h2>
+        <button type="button" data-user-directory-command="close-dialog" aria-label="Close">×</button></header>
+        <div role="group" aria-label="Access mode"><button type="button" data-schedule-access-mode="Role">Change By Role</button>
+        <button type="button" data-schedule-access-mode="User">Change By User</button></div>
+        <div data-schedule-access-matrix></div>`;
+    const buttons = [...dialog.querySelectorAll('[data-schedule-access-mode]')];
+    for (const button of buttons) button.onclick = () => paintScheduleAccessMatrix(dialog,state,buttons,button.dataset.scheduleAccessMode);
+    paintScheduleAccessMatrix(dialog,state,buttons,'Role');
+    dialog.showModal();
+}
+
+function paintScheduleAccessMatrix(dialog,state,buttons,mode) {
+    for (const button of buttons) button.setAttribute('aria-pressed',String(button.dataset.scheduleAccessMode === mode));
+    const subjects = mode === 'Role' ? state.roles : [...state.rows.values()].map(row => row.fields.username);
+    dialog.querySelector('[data-schedule-access-matrix]').innerHTML = renderScheduleAccessMatrix(mode,subjects);
+}
+
+/** Mount the user and role access editor for the signed-in administrator.
+ * @param {HTMLElement} host Editor container.
+ * @returns {Promise<void>} Resolves after the permissions are displayed.
+ */
 async function mountBloomscapesModuleAccess(host) {
     const owner=getSupabaseReadIdentityScope();
     const root=host.appendChild(document.createElement('details'));
@@ -76,7 +144,7 @@ async function mountBloomscapesModuleAccess(host) {
 }
 
 function appendBloomscapesModuleAccess(root,status,row) {
-    const names={hl_po:'PO Management',messages:'Messages',walkie:'Push to Talk Walkie'};
+    const names={hl_po:'PO Management',messages:'Messages',walkie:'Push to Talk Walkie',nursery_command:'Nursery Command reference tables'};
     const label=root.appendChild(document.createElement('label'));
     label.textContent=row.subject_type+' '+row.subject_key+' · '+names[row.view_key];
     const select=label.appendChild(document.createElement('select'));
@@ -99,6 +167,12 @@ async function dispatchBloomscapesModuleAccess(select,status,row) {
     } finally {select.disabled=false;}
 }
 
+/** Mount the consolidation grant for the selected directory subject.
+ * @param {HTMLElement} host Editor container.
+ * @param {string} type Subject type.
+ * @param {string} key Subject identifier.
+ * @returns {void}
+ */
 function mountConsolidationGrantControl(host,type,key) {
     if (borrowedHelpPreview() || currentUser !== 'dylan_collyge') return;
     const owner = getSupabaseReadIdentityScope();
@@ -145,6 +219,12 @@ async function dispatchConsolidationGrant(select,status,key,current) {
 
 Object.assign(globalThis,{mountConsolidationGrantControl});
 
+/** Mount the dock workflow controls for one directory subject.
+ * @param {HTMLElement} host Editor container.
+ * @param {string} type Subject type.
+ * @param {string} subject Subject identifier.
+ * @returns {void}
+ */
 function mountDockPipelineAccess(host,type,subject) {
     if (!subject || borrowedHelpPreview()) return;
     const identity = getSupabaseReadIdentityScope();

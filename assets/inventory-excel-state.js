@@ -1,17 +1,27 @@
+
+function hideInventoryPartyFacets(scope) {
+    return scope !== 'docks' && typeof useProductionSalesRepInventoryFields === 'function'
+        && useProductionSalesRepInventoryFields();
+}
+
 /** @param {string} [scope] Active view or filter scope. @returns {Array<[string,string]>} Field keys and labels for the scope. */
 function getInventoryExcelFields(scope = '') {
     if (scope==='reclass') return [];
     if (scope==='request' || scope==='suspend') return [['username','Assigned To']];
+    const hideParties = hideInventoryPartyFacets(scope);
+    const hideRep = hideParties || (scope && scope !== 'docks' && isBloomscapesDriveTour());
     const fields=[['username','Assigned To'],['stock','Stock / Season'],['view','View'],['genus','Genus'],
-        ['plantgroupcode','Plant Group'],['contsize','Container Size'],['salesrep','Sales Rep'],['customer','Customer / Consignee']];
-    if (scope === 'inventory') return [...fields.slice(0,3),['contsize','Size'],fields[3],fields[6]];
+        ['plantgroupcode','Plant Group'],['contsize','Container Size'],['salesrep','Sales Rep'],['customer','Customer / Consignee']]
+        .filter(([key])=>!(key === 'salesrep' && hideRep || key === 'customer' && hideParties));
+    if (scope === 'inventory') return [...fields.slice(0,3),['contsize','Size'],fields[3],...fields.filter(([key])=>key==='salesrep')];
     if (scope === 'docks') fields.unshift(['commonname','Common Name']);
     return fields.filter(([key])=>scope==='av' ? !['username','stock','view'].includes(key)
         : key!=='view' || !['drive','eval2','studio'].includes(scope));
 }
 /** @param {string} scope Active view or filter scope. @returns {object} The current account and farm's facet state. */
 function getInventoryExcelState(scope) {
-    const owner = getSupabaseReadIdentityScope()+(nativeAuthSessionActive?':'+getBloomscapesFarm():'');
+    const lens = nativeAuthSessionActive && borrowedHelpPreview();
+    const owner = getSupabaseReadIdentityScope()+':'+(lens?.id || '')+(nativeAuthSessionActive?':'+getBloomscapesFarm():'');
     const cache = getInventoryExcelState.cache;
     if (!cache || cache.owner !== owner) getInventoryExcelState.cache = {owner, scopes:new Map()};
     const states = getInventoryExcelState.cache.scopes;
@@ -81,6 +91,7 @@ function inventoryExcelOptionsContext(state,field) {
 
 /** @param {object} state Current facet state. @param {string} field Open facet key. @returns {object[]} Eligible values and their matching row counts. */
 function getInventoryExcelOptions(state, field) {
+    if (['customer', 'salesrep'].includes(field) && hideInventoryPartyFacets(state.scope)) return [];
     const {filters,ownerIndex}=inventoryExcelOptionsContext(state,field);
     if (state.options.has(field)) return inventoryExcelPickerOptions(state,field);
     const counts = new Map();

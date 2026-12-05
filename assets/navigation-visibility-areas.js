@@ -4,8 +4,6 @@ const PERSONAL_MODULE_ROUTES = Object.freeze({
     'queue-pending':'request','queue-suspend':'request',
     'po-management':'hl-order','moves':'inventory-office'
 });
-
-/** @returns {object|null} The effective personal access scope. */
 function bloomscapesPersonalScope() {
     const lens=typeof borrowedHelpPreview==='function' ? borrowedHelpPreview() : null;
     if (lens) return lens.module_access ? lens : null;
@@ -13,9 +11,9 @@ function bloomscapesPersonalScope() {
     if (state?.profile?.username!==currentUser || !state?.profile?.module_access) return null;
     return state.profile;
 }
-
-/** @param {string} view @param {object|null} scope @returns {boolean|null} The personal route grant, or null for the general policy. */
 function bloomscapesPersonalRoute(view,scope=bloomscapesPersonalScope()) {
+    if (salesRepOperationalRouteDenied(view)) return false;
+    if (view === 'docks' && isBloomscapesDriveTour()) return true;
     if (view === 'shipping') return typeof canOpenPhShipping === 'function' && canOpenPhShipping();
     if (typeof isParkHillOrderPuller === 'function' && isParkHillOrderPuller()) return view === 'home';
     if (!scope) return null;
@@ -23,8 +21,6 @@ function bloomscapesPersonalRoute(view,scope=bloomscapesPersonalScope()) {
     const key=Object.hasOwn(PERSONAL_MODULE_ROUTES,view) ? PERSONAL_MODULE_ROUTES[view] : view;
     return ['VIEW_ONLY','FULL_EDIT'].includes(scope.module_access?.[key]);
 }
-
-/** @param {object[]} rows @param {object|null} scope @param {string} farm @returns {object[]} Rows within the effective farm and plant-group scope. */
 function rowsInBloomscapesPersonalScope(rows,scope=bloomscapesPersonalScope(),farm=getBloomscapesFarm()) {
     if (!scope) return rows;
     if (scope.allowed_warehouses && !scope.allowed_warehouses.includes(farm)) return [];
@@ -34,14 +30,10 @@ function rowsInBloomscapesPersonalScope(rows,scope=bloomscapesPersonalScope(),fa
             && (!scope.allowed_plantgroupcodes || scope.allowed_plantgroupcodes.includes(group));
     });
 }
-
-/** @param {string[]} farms @returns {string[]} Farms visible to the effective profile. */
 function bloomscapesVisibleFarmChoices(farms) {
     const limited=bloomscapesPersonalScope()?.allowed_warehouses;
     return limited ? farms.filter(farm=>limited.includes(farm)) : farms;
 }
-
-/** @param {HTMLElement} footer @returns {void} Applies the personal footer controls. */
 function syncBloomscapesPersonalFooter(footer) {
     if (!footer) return;
     if (!bloomscapesPersonalScope()) {
@@ -68,8 +60,6 @@ function syncBloomscapesPersonalFooter(footer) {
         bindFastPressTarget(button,'invoke','switchView',[view],label);
     }
 }
-
-/** @returns {boolean} Whether the dedicated puller's Home was rendered. */
 function renderPhPullerHome() {
     if (typeof isParkHillOrderPuller !== 'function' || !isParkHillOrderPuller() || !canOpenPhShipping()) return false;
     const content = document.getElementById('home-dynamic-content');
@@ -107,8 +97,6 @@ function resolveFooterNavigationSelection(buttons, currentView, access, personal
     }
     return selected || parent;
 }
-
-/** @param {HTMLElement} footer @param {string} currentView @param {object} access @param {boolean} personal @returns {void} Applies footer visibility and selection. */
 function syncFooterNavigationButtons(footer, currentView, access, personal) {
     if (typeof syncBloomscapesPersonalFooter==='function') syncBloomscapesPersonalFooter(footer);
     const active = resolveFooterNavigationSelection(footer?.querySelectorAll('[data-footer-view]') || [], currentView, access, personal);
@@ -129,7 +117,8 @@ const BLOOMSCAPES_BUSINESS_AREAS = Object.freeze([
         ['assigned-items','Assigned Items','managers']
     ]},
     {id:'PRODUCTION', label:'Production & Field Ops', icon:'ph-hammer', views:[
-        ['studio','Field Work Studio','production'], ['production-schedule','Production Schedule','managers'],
+        ['studio','Field Work Studio','production'], ['prod-schedule','Production Schedule','prod-schedule'],
+        ['interco-po','Intercompany PO','interco-po'],
         ['po','PO Management / Intercompany & CPB','hl-order']
     ]},
     {id:'QC', label:'Quality Control & Plant Health', icon:'ph-shield-check', views:[
@@ -155,17 +144,31 @@ const BLOOMSCAPES_BUSINESS_AREAS = Object.freeze([
     ]}
 ]);
 
+let historicalArchiveLensKey = '';
+
+function previewArchiveLensKey() {
+    return typeof borrowedHelpPreview === 'function' ? borrowedHelpPreview()?.id || '' : '';
+}
+function synchronizeHistoricalArchiveLens() {
+    const key = previewArchiveLensKey();
+    if (historicalArchiveLensKey === key) return;
+    historicalArchiveLensKey = key;
+    syncRequestSalesImpactEntrypoints();
+    syncRequestTabButtons();
+    if (!['historical-requests','request-history'].includes(getCurrentVisibleViewId())) return;
+    destroyHistoricalRequestsIsland();
+    void ensureHistoricalRequestsIsland();
+}
+
 function bloomscapesAreaProfile() {
     if (!nativeAuthSessionActive || !nativeAuthProfile?.id) return null;
     const profile = window.GncUserAccessControl?.getSelfState()?.profile;
     return profile?.id === nativeAuthProfile.id && profile.username === currentUser ? profile : null;
 }
-
 function isBloomscapesAreaScoped(profile = bloomscapesAreaProfile()) {
     if (!['manager','supervisor','foreman'].includes(String(profile?.role || nativeAuthProfile?.role).toLowerCase())) return false;
     return !profile || Array.isArray(profile.area_scopes);
 }
-
 function filterBloomscapesAreaViews(area, profile, scoped, baseline) {
     if (scoped && !profile?.area_scopes?.includes(area.id)) return [];
     return area.views.filter(([key,,view]) => scoped
@@ -181,7 +184,6 @@ function allowedScopedAreaChoice(profile,key) {
     const level = profile.area_access?.[key === 'docks-issues' ? 'docks' : key];
     return level === 'VIEW_ONLY' || level === 'FULL_EDIT';
 }
-
 function bloomscapesAreaChoices(area) {
     const preview = typeof borrowedHelpPreview === 'function' && borrowedHelpPreview();
     const verified = bloomscapesAreaProfile();
@@ -189,8 +191,10 @@ function bloomscapesAreaChoices(area) {
     const access = getBloomscapesReclassAccess();
     const profile = preview || verified || nativeAuthProfile;
     const views = area.views.filter(([key,,view]) => {
+        const schedule = typeof stagingScheduleRouteGrant === 'function' ? stagingScheduleRouteGrant(view) : null;
+        if (schedule !== null) return schedule;
         if (key === 'inventory-office' && access && !hasBloomscapesReclassScope(access)) return false;
-        if (['rep','sales_rep'].includes(profile?.role) && view === 'docks' && key !== 'dock-credit-vault') return false;
+        if (['rep','sales_rep'].includes(profile?.role) && view === 'docks') return key === 'docks';
         return bloomscapesStrictRoleRoute(key === 'eval2' ? 'reports' : view,profile,preview) !== false;
     });
     const restricted = bloomscapesRestrictedNavigationProfile(preview);
@@ -207,12 +211,13 @@ function bloomscapesAreaChoices(area) {
         return views.filter(entry => entry[0] === 'inventory-office' || permitted.includes(entry));
     }
     if (['rep','sales_rep'].includes(restricted?.role)) {
-        return views.filter(([key,,view]) => key === 'dock-credit-vault' || canAccessView(view));
+        return views.filter(([, , view]) => canAccessView(view));
     }
     return filterBloomscapesAreaViews({...area,views}, profile, isBloomscapesAreaScoped(profile), canUseBloomscapesAreaView);
 }
 
 function canPreviewBloomscapesAreaChoice(preview, key) {
+    if (key === 'docks' && isBloomscapesDriveTour()) return true;
     if (key === 'inventory-office') return true;
     if (key === 'reports') return previewShowsAreaView(preview,'reports') || previewShowsAreaView(preview,'eval2');
     if (key === 'sales-av') return bloomscapesAreaGrant(preview.area_access?.av);
@@ -241,15 +246,17 @@ function canUseBloomscapesAreaView(key, view) {
     if (key === 'watchdog') return canAccessView(view) && ['dylan_collyge','jd_jones','megan_kelly'].includes(currentUser);
     if (key === 'tables') return canAccessView(view) && getManagersToolAccess().canViewTableManagement;
     if (key === 'hr') return canAccessView(view) && getManagersToolAccess().canViewHrCommand;
-    if (key === 'production-schedule') return canAccessView(view) && getManagersToolAccess().canViewProductionSchedule;
+    if (key === 'production-schedule') return canAccessView(view) && window.GncStagingOperations?.canViewManagerSchedule() === true;
     if (key === 'suspend' || key === 'requests') {
         const category = key === 'suspend' ? 'suspend-tag' : 'pending';
         return canAccessView(view) && bloomscapesJobBoardCategories().some(([tab]) => tab === category);
     }
     return canAccessView(view);
 }
-
 function resolveBloomscapesAreaNavigation(view) {
+    if (view === 'grower-inspections') return typeof stagingProductionRouteGrant === 'function' && stagingProductionRouteGrant(view);
+    const schedule = typeof stagingScheduleRouteGrant === 'function' ? stagingScheduleRouteGrant(view) : null;
+    if (schedule !== null) return schedule;
     const personal = typeof bloomscapesPersonalRoute === 'function' ? bloomscapesPersonalRoute(view) : null;
     if (personal !== null && view !== 'detail') return personal;
     if (['moves','office','inventory-office'].includes(view)) {
@@ -285,13 +292,11 @@ function bloomscapesAreaPrimaryRoute(view) {
         qc:'request', communication:'push-to-talk', 'po-management':'hl-order', chat:'messages'};
     return aliases[view] || view;
 }
-
 function canDisplayQuickAccessView(view = '') {
     const route = String(view || '').trim();
     if (route.startsWith('production:')) return canDisplayNavigationView('production-workflow');
     return canDisplayNavigationView(route);
 }
-
 function navigateDisplayedQuickAccessView(view = '') {
     const route = String(view || '').trim();
     if (!canDisplayQuickAccessView(route)) return false;
@@ -299,7 +304,6 @@ function navigateDisplayedQuickAccessView(view = '') {
     const target = QUICK_ACCESS_NESTED_ROUTES[route]?.parent || (route.startsWith('production:') ? 'production-workflow' : route);
     return switchView(target);
 }
-
 function allowsBloomscapesAreaSubview(key, required = 'VIEW_ONLY') {
     const preview = typeof borrowedHelpPreview === 'function' && borrowedHelpPreview();
     if (preview) {
@@ -313,8 +317,9 @@ function allowsBloomscapesAreaSubview(key, required = 'VIEW_ONLY') {
     const level = profile?.area_access?.[key];
     return level === 'FULL_EDIT' || required === 'VIEW_ONLY' && level === 'VIEW_ONLY';
 }
-
 function canShowBloomscapesHomeTile(view) {
+    if (view === 'grower-inspections') return resolveBloomscapesAreaNavigation(view) === true;
+    if (!allowsSalesRepHomeTile(view)) return false;
     const personal = typeof bloomscapesPersonalRoute === 'function' ? bloomscapesPersonalRoute(view) : null;
     if (personal !== null) return personal;
     const preview = typeof borrowedHelpPreview === 'function' && borrowedHelpPreview();
@@ -328,13 +333,12 @@ function canShowBloomscapesHomeTile(view) {
     const route = view === 'inventory-office' ? 'moves' : view === 'walkie' ? 'push-to-talk' : view;
     return canDisplayNavigationView(route) && (preview || canAccessView(route));
 }
-
 function syncBloomscapesHomeTileVisibility(grid) {
     if (typeof syncFieldWorkConsolidationVisibility==='function') syncFieldWorkConsolidationVisibility();
     if (!nativeAuthSessionActive || !grid) return;
+    if (typeof refreshStagingProductionTile === 'function') refreshStagingProductionTile(grid);
     const schedule = document.getElementById('studio-production-schedule');
-    if (schedule) schedule.hidden = !bloomscapesAreaChoices(BLOOMSCAPES_BUSINESS_AREAS[1])
-        .some(([key])=>key === 'production-schedule') || !canAccessView('managers');
+    if (schedule) schedule.hidden = !canDisplayNavigationView('prod-schedule');
     grid.querySelector('[data-home-account-navigation]')?.remove();
     let visibleCount = 0;
     for (const tile of grid.querySelectorAll('[data-home-module-view]')) {
@@ -344,34 +348,16 @@ function syncBloomscapesHomeTileVisibility(grid) {
         tile.setAttribute('aria-hidden', String(!visible));
         if (visible) visibleCount += 1;
     }
-    synchronizeHistoricalArchiveLens(previewArchiveLensKey());
+    synchronizeHistoricalArchiveLens();
     grid.dataset.authorizedModuleCount = String(visibleCount);
     grid.dataset.renderedModuleCount = String(visibleCount);
     const drawerStudio = queryBloomscapesStaticBody('side-drawer','#drawer-field-work-studio-btn');
     if (drawerStudio) drawerStudio.hidden = !canShowBloomscapesHomeTile('studio');
 }
-
-let historicalArchiveLensKey = '';
-
-function previewArchiveLensKey() {
-    return typeof borrowedHelpPreview === 'function' ? borrowedHelpPreview()?.id || '' : '';
-}
-
-function synchronizeHistoricalArchiveLens(key) {
-    if (historicalArchiveLensKey === key) return;
-    historicalArchiveLensKey = key;
-    syncRequestSalesImpactEntrypoints();
-    syncRequestTabButtons();
-    if (!['historical-requests','request-history'].includes(getCurrentVisibleViewId())) return;
-    destroyHistoricalRequestsIsland();
-    void ensureHistoricalRequestsIsland();
-}
-
 function canReadBloomscapesSuspendApprovals() {
-    if (isBloomscapesAreaScoped() || typeof isParkHillOrderPuller === 'function' && isParkHillOrderPuller()) return false;
+    if (isBloomscapesDriveTour() || isBloomscapesAreaScoped() || typeof isParkHillOrderPuller === 'function' && isParkHillOrderPuller()) return false;
     return canonicalFeaturePermission('can_access_que') !== false;
 }
-
 function bloomscapesAreaManagerKey(tab) {
     const keys = {
         'eval-reports-2':'eval2', 'production-schedule':'production-schedule',

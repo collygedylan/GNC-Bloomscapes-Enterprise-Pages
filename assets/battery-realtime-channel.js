@@ -40,17 +40,21 @@ function connectBatteryRealtime() {
     state.channel = state.client.channel('bloomscapes-live');
     const channel = state.channel;
     const forward = (kind,event) => { if (state.channel === channel && state.owner === owner) queueBatteryRealtime(kind,event); };
-    for (const table of ['gnc_radio_inbox', 'gnc_messages', 'gnc_radio_queue',
-        'gnc_00_core_erp_sync_status', 'gnc_live_overrides_ledger', 'gnc_inventory_master',
+    const shadow = document.documentElement.hasAttribute('data-agmetric-shadow');
+    const physical = name => shadow ? 'prod_' + name : name;
+    for (const table of ['gnc_radio_inbox', 'gnc_messages', ...(shadow ? [] : ['gnc_radio_queue']),
+        'gnc_00_core_erp_sync_status', 'gnc_live_overrides_ledger', ...(shadow ? [] : ['gnc_inventory_master']),
         'gnc_soc_orders_reserves', 'gnc_fulfillment_work', 'gnc_field_work', 'gnc_field_jobs_y_grading']) {
-        state.channel.on('postgres_changes', { event: '*', schema: 'public', table }, event => forward(table, event));
+        state.channel.on('postgres_changes', { event: '*', schema: 'public', table:physical(table) }, event => forward(table, event));
     }
+    if (shadow) channel.on('postgres_changes',{event:'*',schema:'public',table:'prod_app_dataset_revisions',filter:'key=eq.phase3_inventory'},
+        event => forward('gnc_inventory_master',event));
     if (dockAccess) {
-        channel.on('postgres_changes',{event:'*',schema:'public',table:'gnc_10_ph_pull_dock_revision',filter:'warehouse=eq.10-PH'},
+        channel.on('postgres_changes',{event:'*',schema:'public',table:physical('gnc_10_ph_pull_dock_revision'),filter:'warehouse=eq.10-PH'},
             event => deliverPhDockRevision(channel,owner,event.new));
     }
     if (getBloomscapesFarm() === '10-PH') {
-        channel.on('postgres_changes',{event:'UPDATE',schema:'public',table:'gnc_10_ph_block_water_revision',filter:'warehouse=eq.10-PH'},
+        channel.on('postgres_changes',{event:'UPDATE',schema:'public',table:physical('gnc_10_ph_block_water_revision'),filter:'warehouse=eq.10-PH'},
             event => forward('ph-water',event.new));
     }
     state.channel.subscribe(status => {
@@ -69,6 +73,7 @@ function deliverPhDockRevision(channel,owner,row) {
     }
 }
 
+/** @param {string} name Subscription owner. @param {Function} listener Visible-view callback. @returns {Function} Cleanup. */
 function subscribeBatteryRealtime(name, listener) {
     const entry = { listener };
     batteryRealtime.listeners.set(name, entry);
@@ -80,11 +85,13 @@ function subscribeBatteryRealtime(name, listener) {
     };
 }
 
+/** @returns {void} Releases communication channels for the inactive session. */
 function pauseBloomscapesCommunicationChannels() {
     stopBatteryRealtime();
     getSupabaseBrowserClient()?.auth?.stopAutoRefresh();
 }
 
+/** @param {Function} onReconnect Refreshes the active inventory owner. @returns {Function} Cleanup. */
 function subscribeBatteryLiveRevisions(onReconnect) {
     const owner = getSupabaseReadIdentityScope();
     let connected = false;

@@ -150,7 +150,7 @@ function keepManagerModuleSurface(container) {
     if (activeHomeTab === MANAGER_PRODUCTION_SCHEDULE_VIEW) {
         const existingScheduleRoot = container.querySelector('#manager-production-schedule-root');
         if (existingScheduleRoot) {
-            window.GncProductionSchedule?.mount(existingScheduleRoot, (payload, signal) => postAppFunctionJson(APP_API_FUNCTION_URL, payload, { timeoutMs: 30000, label: 'Production Schedule', signal }), getSupabaseReadIdentityScope());
+            mountManagerSchedule(existingScheduleRoot);
             return true;
         }
     }
@@ -229,6 +229,28 @@ function patchManagerRenderedSurface(container, html) {
     } else container.innerHTML = html;
 }
 
+/** @param {string} tab Requested Managers tab. @returns {boolean} Whether it uses the table route. */
+function shouldOpenManagerTableTab(tab) {
+    return !managerTableManagementDirectOpen &&
+        typeof getManagerTableManagementKey === 'function' && Boolean(getManagerTableManagementKey(tab));
+}
+
+/** @param {HTMLElement|null} root Manager schedule mount. @returns {void} Mounts the schedule for the current runtime. */
+function mountManagerSchedule(root) {
+    if (root) window.GncStagingOperations?.mountManagerSchedule(root);
+}
+
+/** @param {HTMLElement} root Directory detail mount. @param {string} username Selected account. @returns {void} Mounts its secondary access controls. */
+function mountManagerDirectoryUserControls(root, username) {
+    mountDockPipelineAccess(root,'USER',username);
+    if (bloomscapesFarmWorkspaceSelection() === 'user-role-access') mountManagerSchedulePermissions(root,username);
+}
+
+function mountManagerSchedulePermissions(root, username) {
+    window.GncStagingOperations?.mountManagerSchedulePermissions(root,username);
+}
+
+/** @param {HTMLElement} container Managers workspace. @param {boolean} canViewRuntimeWatchdog Watchdog grant. @returns {void} Mounts primary surfaces. */
 function mountManagerPrimarySurfaces(container, canViewRuntimeWatchdog) {
     if ((activeHomeTab==='dashboard' || activeHomeTab===MANAGER_TABLE_MANAGEMENT_VIEW && !managerTableManagementSelection)
         && currentUser==='dylan_collyge' && getManagersToolAccess().canManageAccessControl) {
@@ -245,6 +267,7 @@ function mountManagerPrimarySurfaces(container, canViewRuntimeWatchdog) {
     if (activeHomeTab === MANAGER_TABLE_MANAGEMENT_VIEW) mountManagerTableManagementPanel(container.querySelector('#manager-table-management-root'));
 }
 
+/** @param {HTMLElement} container Managers workspace. @returns {void} Mounts the active paginated approval surfaces. */
 function mountManagerPagedApprovals(container) {
     if (!(isManagerApprovalTab(activeHomeTab) && ['ncr-approvals', 'move-up-approvals', 'move-down-approvals', 'hold-release-approvals', 'recount-approvals', 'not-on-inventory-approvals'].includes(String(activeHomeTab).toLowerCase()))) return;
     const host = container.querySelector('[data-manager-paged-approval="true"]');
@@ -291,6 +314,7 @@ function updateManagerApprovalCount(host, result) {
     if (label) label.textContent = String(count);
 }
 
+/** @param {HTMLElement} container Managers workspace. @returns {void} Mounts auxiliary workflow surfaces for its active tab. */
 function mountManagerAuxiliarySurfaces(container) {
     if (typeof mountManagerContinuousSurfaces==='function') mountManagerContinuousSurfaces(container,activeHomeTab);
     if (activeHomeTab === MANAGER_SEASON_PRIORITY_VIEW && useManagerReportPages('season-priority')) {
@@ -299,13 +323,14 @@ function mountManagerAuxiliarySurfaces(container) {
     if (activeHomeTab === MANAGER_CUSTOMER_REP_MAP_VIEW) mountCustomerRepMappingView(container.querySelector('#manager-customer-rep-map-root'));
     if (activeHomeTab === MANAGER_PRODUCTION_SCHEDULE_VIEW) {
         const scheduleRoot = container.querySelector('#manager-production-schedule-root');
-        if (scheduleRoot) window.GncProductionSchedule?.mount(scheduleRoot, (payload, signal) => postAppFunctionJson(APP_API_FUNCTION_URL, payload, { timeoutMs: 30000, label: 'Production Schedule', signal }), getSupabaseReadIdentityScope());
+        mountManagerSchedule(scheduleRoot);
     }
     if (activeHomeTab === MANAGER_HR_COMMAND_VIEW) void mountAlphaCommandCenter('hr', container.querySelector('#manager-hr-command-root'));
     if (activeHomeTab === MANAGER_COMPANY_DIRECTORY_VIEW && getManagersToolAccess().canManageCompanyDirectory) mountCompanyDirectoryPanel(container.querySelector('#manager-company-directory-root'));
     if (activeHomeTab === MANAGER_ACCESS_CONTROL_VIEW && document.getElementById('effective-user-access-editor')) renderNavigationPreferencesEditor('access', document.getElementById('effective-user-access-editor'));
 }
 
+/** @param {HTMLElement} container Managers workspace. @returns {void} Restores header, focus and scroll for the current view. */
 function restoreManagerRenderedViewport(container) {
     if (activeHomeTab === 'dashboard') {
         requestAnimationFrame(() => {
@@ -352,6 +377,7 @@ function renderManagerEvalReport2Viewport() {
     });
 }
 
+/** @param {string} tab Active tab. @param {Set} allowedTabs Fresh tabs. @param {object} accessState Snapshot. @param {string} username Signed-in user. @param {boolean} retainedAccess Retained grant. @param {boolean} accessDenied Confirmed denial. @returns {boolean} Whether the surface can stay visible. */
 function shouldRetainManagerModuleDuringAccessRefresh(tab, allowedTabs, accessState, username, retainedAccess, accessDenied) {
     const activeTab = String(tab || '').trim().toLowerCase();
     const userKey = getRequestCapabilityUsernameKey(username);
@@ -362,38 +388,13 @@ function shouldRetainManagerModuleDuringAccessRefresh(tab, allowedTabs, accessSt
         && !!snapshot && !!userKey && userKey === snapshotUser && retainedAccess === true && accessDenied !== true;
 }
 
+/** @returns {boolean} Whether the direct User and Role Access surface owns the workspace. */
 function hasDirectManagerUserDirectory() {
     return activeHomeTab===MANAGER_ACCESS_CONTROL_VIEW && !managerTableManagementSelection;
 }
 
+/** @returns {boolean} Whether the active Managers tab uses the common table workspace. */
 function usesManagerTableShell() {
     return typeof renderManagerTableManagementWorkspace==='function' && !hasDirectManagerUserDirectory() &&
         (activeHomeTab===MANAGER_TABLE_MANAGEMENT_VIEW || getManagerTableManagementKey(activeHomeTab));
-}
-
-function renderManagerModulePicker(access = getManagersToolAccess(), approvalTabs = null, toolTabs = null) {
-    const options=getManagerModuleOptions(access,approvalTabs,toolTabs).filter(option=>
-        option.id===MANAGER_ACCESS_CONTROL_VIEW || !getManagerTableManagementKey(option.id));
-    const search=normalizeSearchValue(managersSearchTerm || '');
-    const cards=options.map(option=>{
-        const meta=getManagerModuleMeta(option.id);
-        return {...option,...meta,label:option.label || meta.label};
-    }).filter(option=>!search || managerTextMatchesSearch([option.label,option.description,option.id]));
-    if (!cards.length) {
-        return '<div class="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-sm font-bold text-slate-400">No manager modules match that search.</div>';
-    }
-    return '<div class="manager-module-grid">'+cards.map(renderManagerModuleCard).join('')+'</div>';
-}
-
-function renderManagerModuleCard(option) {
-    const label=option.label || 'Module';
-    const description=option.description || 'Open a manager workflow.';
-    const name=esc(label+': '+description);
-    const key=option.id===MANAGER_RUNTIME_WATCHDOG_VIEW ? 'watchdog-monitor' : esc(option.id);
-    const count=option.id===MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW ? getManagerUnassignedItemcodes().length : 0;
-    const badge=count ? '<span data-manager-unassigned-badge class="rounded-full bg-amber-100 px-2 py-1 text-xs font-bold text-amber-950">'+count+' unassigned</span>' : '';
-    return '<button type="button" class="manager-module-card" data-manager-module="'+key+'" title="'+name+'" aria-label="'+name+
-        '" onclick="return setHomeTab(\''+escJsAttrValue(option.id)+'\')">'+
-        '<span class="manager-module-icon"><i class="ph-bold '+esc(option.icon || 'ph-squares-four')+'"></i></span>'+
-        '<span class="manager-module-title">'+esc(label)+'</span>'+badge+'</button>';
 }

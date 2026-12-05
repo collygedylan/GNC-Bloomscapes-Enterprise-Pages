@@ -5,7 +5,13 @@ function bloomscapesStrictRoleRoute(view, profile, preview) {
         if (['home','detail','messages','push-to-talk','communication','av','bloom','historical-requests','request-history'].includes(view)) return null;
         return bloomscapesSalesRepRoute(view,profile,preview);
     }
-    if (evaluator && ['av','reports','manager-eval-reports','eval-reports-2'].includes(view)) return false;
+    if (evaluator && view === 'av') {
+        if (!globalThis.document?.documentElement?.hasAttribute('data-agmetric-shadow')) return false;
+        if (preview) return bloomscapesAreaGrant(profile.area_access?.av);
+        const matrix = resolveUserAccessMatrix(profile.username);
+        return matrix?.verified === true && matrix.profile_id === profile.id && matrix.view_permissions?.view_av === 'Y';
+    }
+    if (evaluator && ['reports','manager-eval-reports','eval-reports-2'].includes(view)) return false;
     if (evaluator && ['request','queue-pending','queue-suspend'].includes(view)) {
         return preview ? Boolean(profile.username) && bloomscapesAreaGrant(profile.area_access?.queue) : true;
     }
@@ -137,10 +143,10 @@ function canDisplayNavigationView(viewId = '', userOverride = '') {
     if (window.__agdataSessionBoundary === true || hasExplicitLogoutMarker() || hasConfirmedCurrentAccountRevocation()) return false;
     const identity = getNavigationVisibilityIdentity(userOverride);
     if (!identity || !view || ['crop-roll', 'manager-crop-roll'].includes(view)) return false;
-    if (view === 'shipping') return (!userOverride || userOverride === currentUser) && canOpenPhShipping();
     const areaAllowed = typeof resolveBloomscapesAreaNavigation === 'function' && (!userOverride || userOverride === currentUser)
         ? resolveBloomscapesAreaNavigation(view) : null;
     if (areaAllowed !== null) return areaAllowed && navigationPreferencesAllowed(view, true);
+    if (view === 'shipping') return (!userOverride || userOverride === currentUser) && canOpenPhShipping();
     if (view === 'inventory-office') return canAccessView('moves', userOverride);
     if (['messages','push-to-talk'].includes(view)) return canOpenCommunicationView(view,userOverride);
     if (isBloomscapesDockRoute(view)) return canOpenBloomscapesDocksWorkspace(view,userOverride);
@@ -207,7 +213,8 @@ function syncHomeModuleVisibility(access, userOverride, fullVisibility, grid) {
     getHomeModuleRegistry().forEach(module => {
         const tile = document.getElementById(`home-tile-${module.view}`);
         if (!tile) return;
-        const visible = canDisplayNavigationView(module.view, userOverride) && (fullVisibility || !isSalesShellAccess(access));
+        const visible = canDisplayNavigationView(module.view, userOverride) && allowsSalesRepHomeTile(module.view)
+            && (fullVisibility || !isSalesShellAccess(access));
         applyNavigationElementVisibility(tile, visible);
         tile.setAttribute('aria-hidden', String(!visible));
         if (visible) authorized += 1;
@@ -237,7 +244,6 @@ function syncHomeAccountNavigation(grid, authorized) {
     grid.dataset.authorizedModuleCount = '1';
     grid.dataset.renderedModuleCount = '1';
 }
-
 function syncNavigationDisplayStatus(host, message = '') {
     if (!host) return;
     let status = host.querySelector(':scope > [data-navigation-display-status]');
@@ -250,11 +256,9 @@ function syncNavigationDisplayStatus(host, message = '') {
     }
     status.textContent = message;
 }
-
 function syncInitialHomeNavigationVisibility(access, grid) {
     syncHomeModuleVisibility(access, '', hasFullNavigationVisibility(), grid);
 }
-
 function syncNavigationVisibilityUi(access, userOverride, grid) {
     const fullVisibility = hasFullNavigationVisibility(userOverride);
     syncRegisteredNavigationElements(access, userOverride, fullVisibility);
@@ -264,6 +268,23 @@ function syncNavigationVisibilityUi(access, userOverride, grid) {
     applyNavigationElementVisibility(document.getElementById('drawer-bloom-picker-btn'), canDisplayNavigationView('bloom', userOverride));
     if (typeof syncRequestSalesImpactOwnership === 'function') syncRequestSalesImpactOwnership();
     scheduleHomeDashboardFitSettle('role-access-ui');
+}
+function refreshCanonicalAccessNavigation(identity,detail) {
+    refreshNavigationDisplayCache();
+    const self = detail?.self;
+    if (self?.verified && self.profile?.username === identity.username && self.revision !== canonicalUserAccessRevision) {
+        canonicalUserAccessRevision = self.revision;
+        void initializeAppAccessSnapshot({ force: true, reason: 'canonical-access-change' }).catch(error => globalThis.GncRuntimeWatchdog?.capture?.(error, 'canonical-access-change'));
+    }
+    syncAuraAfterCanonicalAccess(detail);
+    if (document.getElementById('rep-list-container')) filterRepList('');
+    invalidateRequestViewResolvedCaches();
+    if (isViewVisible('request')) scheduleRequestRender(0, 0, true);
+    applyRolePermissions();
+    updateFooterNavState();
+    promoteNavigationDisplayAfterAccess();
+    if (shouldRedirectForConfirmedViewDenial(getCurrentVisibleViewId())) switchView('home');
+    if (detail?.self?.verified && isBloomscapesDriveTour()) updateGlobalActionBar();
 }
 
 const bloomscapesDormantBodies = new WeakMap();

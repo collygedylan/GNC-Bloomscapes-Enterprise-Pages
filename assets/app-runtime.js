@@ -86,7 +86,7 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.85';
+        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.105';
         const APP_SHELL_BUILD = String(window.__APP_SHELL_BUILD__ || APP_SHELL_VERSION || '').trim() || APP_SHELL_VERSION;
         const APP_SHELL_BUILD_STORAGE_KEY = 'gnc_app_shell_build_v1';
         const APP_SHELL_QUERY_PARAM = 'shellv';
@@ -3831,20 +3831,6 @@ const FORCE_VISIBLE_VIEW_REFRESH_IDS = new Set(['drive', 'av', 'reserves', 'task
 
         function isQuotaSafeRealtimeMode() {
             return !!QUOTA_SAFE_REALTIME_MODE;
-        }
-
-        function shouldUseDirectTableRealtimeForView(viewId = '') {
-            const safeViewId = resolveRealtimeContextViewId(viewId || activeRealtimeContextViewId || activeRealtimeViewId || 'home');
-            if (!APP_LIVE_EVENTS_ENABLED) return true;
-            if (!isQuotaSafeRealtimeMode()) return true;
-            return QUOTA_SAFE_DIRECT_REALTIME_VIEW_IDS.has(safeViewId);
-        }
-
-        function shouldUseAppLiveEventsRealtime(viewId = '') {
-            if (!APP_LIVE_EVENTS_ENABLED) return false;
-            if (!isQuotaSafeRealtimeMode()) return false;
-            const safeViewId = resolveRealtimeContextViewId(viewId || activeRealtimeContextViewId || activeRealtimeViewId || 'home');
-            return !['chat', 'communication', 'department-calendar'].includes(safeViewId);
         }
 
         function shouldWriteAppLiveEvents() {
@@ -18706,22 +18692,6 @@ function getPhotoEntryDateMs(url = '', item = null, options = {}) {
             return { rows: data.rows, total: data.total, authSource: 'app-api' };
         }
         /* @runtime-fragment assets/bloomscapes-inventory-read.js */
-        function validateInventoryReadProjection(result = {}, params = {}) {
-            const requested = String(params?.projection || '').trim().toLowerCase();
-            if (!['browse', 'full'].includes(requested)) return true;
-            const contract = window.AgMetricInventoryList;
-            const expectedColumns = requested === 'full' ? (contract?.readColumns || contract?.physicalColumns) : contract?.columns;
-            const actual = Array.isArray(result?.columns) ? result.columns.map((column) => String(column || '').trim().toLowerCase()).sort() : [];
-            const expected = Array.isArray(expectedColumns) ? expectedColumns.map((column) => String(column || '').trim().toLowerCase()).sort() : [];
-            if (String(result?.projection || '').trim().toLowerCase() !== requested
-                || String(result?.fieldCoverage || '').trim().toLowerCase() !== requested
-                || !expected.length || actual.length !== expected.length
-                || actual.some((column, index) => !column || column !== expected[index])) {
-                throw new Error(`${requested === 'full' ? 'Full' : 'Browse'} inventory field coverage was missing or invalid; the partial snapshot was discarded.`);
-            }
-            return true;
-        }
-
         /* @runtime-fragment assets/bloomscapes-farm-read.js */
 
         async function fetchAllInventoryReadRows(operation, params = {}, options = {}) {
@@ -19046,6 +19016,7 @@ function getPhotoEntryDateMs(url = '', item = null, options = {}) {
         /* @runtime-fragment assets/bloom-cart-persistence.js */
         /* @runtime-fragment assets/bloom-cart-actions.js */
         /* @runtime-fragment assets/bloom-inventory-project.js */
+        /* @runtime-fragment assets/project-dispatch-queue.js */
         /* @runtime-fragment assets/app-update-state.js */
         /* @runtime-fragment assets/app-update-capture.js */
 /* @runtime-fragment assets/app-update-restore.js */
@@ -21936,7 +21907,7 @@ let dockViewLevel=0; let selectedDockNum=null; let selectedDockStop=null; let pe
         let avBlanksPhotoBypassRemoteLoading = false;
         let avBlanksPhotoBypassDraftUsers = null;
         let avBlanksPhotoBypassAccessCache = null;
-        const APP_VERSION = '3.1.85';
+        const APP_VERSION = '3.1.105';
         const OUTDOOR_MODE_STORAGE_KEY = 'gnc_outdoor_mode_v1';
         let outdoorModeEnabled = false;
 
@@ -25728,42 +25699,6 @@ let dockViewLevel=0; let selectedDockNum=null; let selectedDockStop=null; let pe
             else if (currentUser && isViewVisible('request') && activeReqTab === 'eval-work') subscribeEvalWorkRealtime();
         });
 
-        async function loadEvalWorkAssignments(force = false) {
-            if (typeof shouldUseProductionLiveSyncSideLoad === 'function' && shouldUseProductionLiveSyncSideLoad()) return ensureProductionLiveSyncSideData('evalWork', force).then(() => evalWorkRows);
-            if (evalWorkLoading) return evalWorkRows;
-            if (evalWorkLoaded && !force) {
-                subscribeEvalWorkRealtime();
-                return evalWorkRows;
-            }
-            if (!currentUser) return [];
-            evalWorkLoading = true;
-            evalWorkError = '';
-            try {
-                const result = await evalWorkApi('list', {}, { timeoutMs: 20000 });
-                evalWorkRows = Array.isArray(result.data) ? result.data : [];
-                evalWorkManager = result.manager === true || isEvalWorkManagerUser();
-                evalWorkLoaded = true;
-                subscribeEvalWorkRealtime();
-                return evalWorkRows;
-            } catch (error) {
-                evalWorkError = String(error && error.message ? error.message : 'Eval Work could not be loaded.').slice(0, 180);
-                if (!evalWorkLoaded) {
-                    const recoveredRows = readEvalWorkOfflineDraftRows();
-                    evalWorkRows = recoveredRows;
-                    if (recoveredRows.length) {
-                        evalWorkLoaded = true;
-                        evalWorkManager = isEvalWorkManagerUser();
-                        evalWorkError = 'Offline draft recovery is active. Retry before submitting so current inventory can be revalidated.';
-                    }
-                }
-                return evalWorkRows;
-            } finally {
-                evalWorkLoading = false;
-                if (typeof syncRequestTabButtons === 'function') syncRequestTabButtons();
-                if (isViewVisible('request') && activeReqTab === 'eval-work') scheduleRequestRender(0, 0, true);
-            }
-        }
-
         function getEvalWorkById(workId = '') {
             const safeId = String(workId || '').trim();
             return evalWorkRows.find((row) => String(row && row.id || '') === safeId) || null;
@@ -27107,7 +27042,10 @@ let dockViewLevel=0; let selectedDockNum=null; let selectedDockStop=null; let pe
         }
 
         function getAuthorizedRequestCategories() {
-            return canAccessView('request') ? [...Object.keys(REQUEST_TAB_LABELS).filter(tab => (tab !== 'suspend-tag' || isSuspendTabAvailable()) && (isFullAppAdministrator() || hasExplicitViewPermission(tab === 'suspend-tag' ? 'queue-suspend' : 'queue-pending'))),...bloomscapesWorkQueueCategories()] : [];
+            if (!canAccessView('request')) return [];
+            const tabs = Object.keys(REQUEST_TAB_LABELS).filter(tab => (tab !== 'suspend-tag' || isSuspendTabAvailable())
+                && (isFullAppAdministrator() || hasExplicitViewPermission(tab === 'suspend-tag' ? 'queue-suspend' : 'queue-pending')));
+            return [...tabs, ...bloomscapesWorkQueueCategories(), ...(typeof canOpenProjectQueue === 'function' && canOpenProjectQueue() ? ['projects'] : [])];
         }
 
         const requestCategoryToolbarMarkupByNode = new WeakMap();
@@ -34907,7 +34845,8 @@ let searchRenderToken = {};
 
         function getArgosReclassMoveBalanceText(entry = null) {
             const balance = getArgosReclassMoveBalance(entry);
-            const cap = getArgosReclassV3Proposal(String(entry && entry.unique_id || ''), 'move_up') ? getArgosReclassMoveUpLotState(entry) : null;
+            const useLotCap = typeof stagingDestinationEditorEnabled !== 'function' || !stagingDestinationEditorEnabled();
+            const cap = useLotCap && getArgosReclassV3Proposal(String(entry && entry.unique_id || ''), 'move_up') ? getArgosReclassMoveUpLotState(entry) : null;
             return 'OH: ' + balance.onHand + ' · Moving: ' + balance.requested + ' · Rem: ' + balance.remaining + (cap ? ' · Max Up: ' + cap.remaining : '');
         }
 
@@ -34955,26 +34894,14 @@ let searchRenderToken = {};
         }
 
         function collectArgosReclassMoveProposal(proposal, entry, rule, allowHold = true) {
-            const draft = cloneArgosReclassProposal(proposal);
-            const originalOh = Number(String(entry.values.ptronhand ?? '').trim().replace(/,/g, ''));
-            if (!draft.splits.length || draft.splits.length > 100) throw new Error(`${rule.label} requires between 1 and 100 destination rows.`);
-            const splits = draft.splits.map((split) => {
-                const quantity = Number(String(split.quantity ?? '').trim());
-                if (!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isFinite(originalOh) || quantity > originalOh) throw new Error(`${rule.label} Qty must be a whole number from 1 through original OH.`);
-                const destinationSeason = String(split.destinationSeason || '').trim().toUpperCase();
-                if (!RECLASS_ACTION_WORKFLOW_V2_SEASONS.includes(destinationSeason)) throw new Error(`${rule.label} requires a configured destination season for every split.`);
-                if (destinationSeason === getArgosReclassRowCurrentSeason(entry)) throw new Error(`${rule.label} destination season must differ from the current season.`);
-                const location = String(split.destinationLocation || '').trim();
-                return { quantity, destinationSeason,
-                    ...(location ? { destinationLocation: normalizeReclassDestinationLocation(location) } : {}) };
-            });
-            if (draft.action === 'move_up') {
+            const destinationEditor = stagingDestinationEditorEnabled();
+            const draft = collectReclassDestinationDraft(proposal, entry, rule, allowHold, destinationEditor);
+            if (draft.action === 'move_up' && !destinationEditor) {
                 const cap = getArgosReclassMoveUpLotState(entry);
-                const total = splits.reduce((sum, split) => sum + split.quantity, 0);
-                if (total > cap.rowMaximum) throw new Error(`Cannot Move Up more than Open Stock (${cap.openStock}) for lot ${cap.lotcode}.`);
+                const total = draft.splits.reduce((sum, split) => sum + split.quantity, 0);
+                if (total > cap.rowMaximum) throw new Error('Cannot Move Up more than Open Stock (' + cap.openStock + ') for lot ' + cap.lotcode + '.');
             }
-            if (allowHold && draft.applyHold) throw new Error('This saved move uses a retired Hold option. Remove and re-add the move, then select On Hold in the action grid.');
-            return { action: draft.action, splits, applyHold: false, holdReason: '' };
+            return draft;
         }
 
         function getArgosReclassV3ScopeActionsForEntry(entry = null) {
@@ -35182,52 +35109,7 @@ let searchRenderToken = {};
 
 
 
-        function buildArgosReclassSubmissionSummary(payload = {}) {
-            const holds = payload.transaction?.holdStopProposals || [];
-            return (payload.rowOverlays || []).map(row => {
-                const changes = (row.proposals || []).map(proposal => {
-                    const label = ARGOS_INVENTORY_TRANSACTION_REQUEST_LABELS[proposal.action] || getReclassActionWorkflowV5Config(proposal.action)?.label || proposal.action;
-                    if (proposal.splits) return label + ': ' + proposal.splits.map(split => split.quantity + ' → Lot ' + String(row.expected.lotcode || '').replace(/[.][^.]+$/, '') + '.' + split.destinationSeason).join(', ');
-                    if (proposal.action === 'priority_change') return 'Priority Change: PRI ' + (proposal.priority || 'clear');
-                    if (proposal.action === 'sheared') return 'Sheared to #: ' + proposal.quantity;
-                    return label;
-                });
-                const moved = (row.proposals || []).flatMap(proposal => proposal.splits || []).reduce((sum,split) => sum + Number(split.quantity), 0);
-                if (moved) changes.push('Remaining: ' + (Number(row.expected.ptronhand) - moved));
-                holds.filter(hold => hold.sourceUid === row.unique_id).forEach(hold => {
-                    const rule = getReclassActionWorkflowV5Config(hold.action);
-                    changes.push(rule.label + ': Code ' + rule.code + (hold.reason ? ' — ' + hold.reason : '') + ' (server-authorized scope)');
-                });
-                (row.fieldEdits || []).forEach(edit => changes.push(edit.field + ': ' + (edit.expected || 'blank') + ' → ' + (edit.value ?? edit.decision ?? 'blank')));
-                if (row.resolution) changes.push('Review: ' + row.resolution);
-                if (!changes.length) return '';
-                changes.push('Reclass Explanation: ' + (payload.reclassExplanations?.[row.unique_id] || '(Optional for Admin — not provided)'));
-                return '<li><strong>' + escapeHtml(row.expected.locationcode) + ' · Lot ' + escapeHtml(row.expected.lotcode) + '</strong><br>' + changes.map(escapeHtml).join('<br>') + '</li>';
-            }).join('');
-        }
-
-        function requestArgosReclassSubmission(event = null, mode = 'apply') {
-            if (event && typeof event.preventDefault === 'function') event.preventDefault();
-            const state = argosInventoryTransactionState;
-            if (!state || state.submitting) return false;
-            try {
-                ensureArgosReclassSubmissionVerification(state);
-                const payload = applyArgosInventoryTransactionSourceContext(buildArgosInventoryTransactionPayload());
-                const fingerprint = JSON.stringify(payload);
-                const identity = getArgosReclassLiveEditIdentityKey();
-                const item = document.getElementById('argos-inventory-transaction-title')?.textContent || '';
-                const summary = '<p><strong>Item:</strong> ' + escapeHtml(item) + '</p><ul>' + buildArgosReclassSubmissionSummary(payload) + '</ul>';
-                return showArgosReclassConfirmation('Confirm Reclass Submission?', summary, () => {
-                    if (argosInventoryTransactionState !== state || identity !== getArgosReclassLiveEditIdentityKey() || state.submitting) return;
-                    try {
-                        if (fingerprint !== JSON.stringify(applyArgosInventoryTransactionSourceContext(buildArgosInventoryTransactionPayload()))) throw new Error('The draft changed. Review the updated changes before submitting.');
-                        if (mode === 'review') void openEvalWorkSetupFromReclass(payload);
-                        else void submitArgosInventoryTransaction(null, payload);
-                    } catch (error) { showToast('Review Reclass', error.message, true); }
-                });
-            } catch (error) { showToast('Review Reclass', error.message, true); }
-            return false;
-        }
+        /* @runtime-fragment assets/reclass-preflight.js */
 
         function renderArgosReclassInquiryEditor(model = null, originatingUid = '') {
             const safeModel = model && typeof model === 'object' ? model : { identity: {}, seasons: [], locationRows: [] };
@@ -35535,18 +35417,6 @@ let searchRenderToken = {};
                 || !isConfirmedInventoryReadRevisionCurrent(revision) || !Array.isArray(entries) || !entries.length
                 || !group.sourceSignature || group.sourceSignature !== getArgosReclassSourceRowsSignature(entries.map((entry) => entry.sourceRow))) return '';
             return revision;
-        }
-
-        function ensureArgosReclassSubmissionVerification(state = null) {
-            // Cached-row freshness is not authorization. The authenticated API
-            // rechecks access and source identity inside the atomic transaction.
-            const identityKey = getArgosReclassLiveEditIdentityKey();
-            if (!state || !canUseProductionLiveSync() || !getSupabaseReadIdentityScope()
-                || state.verificationIdentityKey && state.verificationIdentityKey !== identityKey
-                || state.verifiedInquiryGroup && state.verifiedInquiryGroup.identityKey !== identityKey) {
-                throw new Error('Reclass access changed. Sign in to the original account before submitting this draft.');
-            }
-            // Pending outcomes retain their exact original command for replay.
         }
 
         function captureArgosInventoryTransactionDraftBaseline(modal = null) {
@@ -36181,27 +36051,6 @@ let searchRenderToken = {};
             const sourceContext = payload && payload.sourceContext && typeof payload.sourceContext === 'object'
                 ? payload.sourceContext : {};
             return String(sourceContext.sourceMode || '').trim().toLowerCase() === 'drive';
-        }
-
-        async function driveReclassApi(operation = 'create', payload = {}, options = {}) {
-            if (operation === 'create' && !options.serialized && payload.idempotencyToken) {
-                const ids = [...new Set([payload.source?.unique_id, ...(payload.rowOverlays || []).map(row => row.unique_id),
-                    ...(payload.transaction?.holdStopProposals || []).map(row => row.sourceUid)].filter(Boolean))].sort();
-                const send = () => driveReclassApi(operation, payload, {...options, serialized:true});
-                // Consistent acquisition order prevents overlapping multi-row inquiries from waiting on each other.
-                const queued = ids.reduceRight((next, id) => () => serializeSuspendTagRowWrite({UNIQUE_ID:id}, next, 'reclass|' + payload.idempotencyToken), send);
-                return queued();
-            }
-            return await postReclassCommand({
-                ...(payload && typeof payload === 'object' ? payload : {}),
-                action: 'drive_reclass_inquiry',
-                operation: String(operation || '').trim().toLowerCase()
-            }, {
-                timeoutMs: Math.max(3000, Number(options && options.timeoutMs) || 18000),
-                label: `Drive Reclass ${operation}`,
-                signal: options && options.signal,
-                idempotencyKey: String(options && options.idempotencyKey || payload && payload.idempotencyToken || '').trim()
-            });
         }
 
         /* @runtime-fragment assets/bloomscapes-reclass-delivery-poll.js */
@@ -41358,9 +41207,9 @@ function syncDriveReturnedSelectionToolbar() {
 
         function getRequestModalLookupOwnerSignature() {
             let identity = '';
-            try { identity = typeof getSupabaseReadIdentityScope === 'function' ? String(getSupabaseReadIdentityScope() || '') : ''; } catch (_) { globalThis.reportHandledRuntimeIssue?.("getRequestModalLookupOwnerSignature", 'READ_FAILED'); }
+            try { identity = typeof getSupabaseReadIdentityScope === 'function' ? String(getSupabaseReadIdentityScope() || '') : ''; } catch { globalThis.reportHandledRuntimeIssue?.("getRequestModalLookupOwnerSignature", 'READ_FAILED'); }
             const permissionVersion = String(appAccessSnapshotState.snapshot?.dataPermissionVersion || '');
-            return JSON.stringify([identity, permissionVersion]);
+            return JSON.stringify([identity, permissionVersion, effectiveSalesRepUsername()]);
         }
 
         function clearRequestModalCustomerMappingOwnerState() {
@@ -48519,11 +48368,6 @@ function syncDriveReturnedSelectionToolbar() {
         }
 
 
-        function canEditDockWorkflow() {
-            const access = getRoleAccessState();
-            return !!(access.isAdmin || access.isQcSupervisor);
-        }
-
         function getDockRowQueueStage(item = null) {
             const progress = getDockItemProgress(item && item.UNIQUE_ID);
             if (progress.checker && progress.inspector) return 'complete';
@@ -48547,22 +48391,6 @@ function syncDriveReturnedSelectionToolbar() {
             return isAssignedToCurrentUser(getDockRowQueueOwner(item));
         }
 
-        function canCurrentUserMarkDockStage(item = null, stage = '') {
-            if (!item) return false;
-            const normalizedStage = stage === 'inspector' ? 'inspector' : 'checker';
-            const access = getRoleAccessState();
-            if (access.isRepLike) return false;
-            const progress = getDockItemProgress(item.UNIQUE_ID);
-            const queueStage = getDockRowQueueStage(item);
-            if (normalizedStage === 'checker') {
-                if (progress.checker) return false;
-                if (access.isAdmin || access.isQcSupervisor) return true;
-                return queueStage === 'checker' && isDockRowQueuedForCurrentUser(item);
-            }
-            if (progress.inspector || !progress.checker) return false;
-            if (access.isAdmin || access.isQcSupervisor) return true;
-            return queueStage === 'inspector' && isDockRowQueuedForCurrentUser(item);
-        }
         function updateDockAssignableTeamOptions(preservedValues = null) {
             if (preservedValues) mountDockStatusChoices(document.getElementById('dock-status'));
             const selectIds = ['dock-checker', 'dock-inspector', 'dock-mistake'];
@@ -59864,7 +59692,7 @@ function syncDriveReturnedSelectionToolbar() {
         let activeInventoryProjectId = '';
         async function inventoryProjectApi(action, payload = {}) {
             const result = await postAppFunctionJson(APP_API_FUNCTION_URL, { action, ...payload }, { timeoutMs:30000, label:'Inventory Projects' });
-            if (!result?.ok) throw new Error(result?.message || 'Projects are unavailable.');
+            if (!result?.ok) throw new Error(result?.error || result?.message || 'Projects are unavailable.');
             return result.data;
         }
         async function openInventoryProjects() {
@@ -59890,7 +59718,9 @@ function syncDriveReturnedSelectionToolbar() {
             if (scope !== getSupabaseReadIdentityScope()) return;
             queueInventoryProjectsScope = scope;
             inventoryProjects = Array.isArray(data?.projects) ? data.projects : [];
-            inventoryProjectRows = Array.isArray(data?.rows) ? data.rows : [];cacheInventoryProjects();
+            inventoryProjectRows = Array.isArray(data?.rows) ? data.rows : [];
+            installProjectDispatchDirectory(data || {}, scope);
+            cacheInventoryProjects();
         }
         function closeInventoryProjects() {
             if (activeInventoryProjectId) {
@@ -59987,28 +59817,6 @@ function syncDriveReturnedSelectionToolbar() {
             input.dispatchEvent(new Event('change', { bubbles: true }));
             return false;
         }
-        async function submitBloomInventoryProject(form) {
-            const draft=bloomInventoryProjectDraft;if(!draft||draft.busy||draft.owner!==getSupabaseReadIdentityScope()||!form.reportValidity())return false;
-            const value=name=>String(form.elements.namedItem(name)?.value||'').trim(),parameters={...draft.parameters},status=form.querySelector('[data-project-status]');
-            const repName=parameters.sales?value('salesrep'):'',customer=parameters.sales?value('customername'):'N/A',consignee=parameters.sales?value('consigneename'):'N/A';
-            const rep=getAllRequestModalRepOptions().find(r=>normalizeRepDisplayOrder(r.label)===repName),pair=draft.pairs.find(r=>getCustomerRepMapCustomerValue(r)===customer&&getCustomerRepMapConsigneeValue(r)===consignee);
-            if(parameters.sales&&(!rep||(!pair&&!(customer==='N/A'&&consignee==='N/A')))){status.textContent='Choose a Sales Rep and one of their Customer / Consignee pairs.';return false;}
-            if(value('finishByDate')<value('startDate')){status.textContent='Finish By Date must be on or after Start Date.';return false;}
-            const definitions=draft.customVariables.filter(id=>form.elements.namedItem('custom-include-'+id)?.checked).map(id=>{const type=value('custom-type-'+id);return {id,label:value('custom-label-'+id),type:type==='select'?'text':type,answer_type:type,choices:type==='select'?[...new Set(value('custom-choices-'+id).split(',').map(s=>s.trim()).filter(Boolean))]:[],required:!!form.elements.namedItem('custom-required-'+id)?.checked,save_template:!!form.elements.namedItem('custom-save-'+id)?.checked};});
-            if(definitions.some(d=>d.answer_type==='select'&&!d.choices.length)){status.textContent='Add at least one dropdown choice.';return false;}
-            const tasks=collectBloomProjectTasks(form),grade=tasks.find(t=>t.type==='grading');parameters.count=!!grade;parameters.spec=!!grade;
-            if(grade&&(!Number.isSafeInteger(grade.target_qty)||grade.target_qty<draft.rows.length)){status.textContent='Target Count must be a whole number with at least one plant per selected row.';return false;}
-            const meta={builder_version:2,display_id:draft.displayId,...(tasks.length?{tasks}:{}),priority:value('priority')||'Normal',target_lot:grade?.target_lot||'',marked_with:parameters.marking?value('task-ribbon')||'N/A':'',mode:draft.mode,parameters,target_notes:parameters.notes?value('targetNotes'):'',custom_variables:definitions.filter(d=>d.required),optional_custom_variables:definitions.filter(d=>!d.required),custom_templates:definitions.filter(d=>d.save_template)};
-            const selected=value('assignedTo'),teams={'QC Team':'QC','Eval Team':'Eval','Production Team':'Production'},grader=getAssignableAppUserOptions().find(u=>[u.display,u.username].includes(selected)),assigned=teams[selected]||grader?.username||'';
-            if(!assigned){status.textContent='Choose a team or an active Greenleaf user.';return false;}
-            const weights=draft.rows.map(r=>Math.max(1,Number(String(r.PTRONHAND||0).replaceAll(',',''))||1));let remaining=grade?.target_qty||draft.rows.length,weight=weights.reduce((a,b)=>a+b,0);
-            const rows=draft.rows.map((row,index)=>{const left=draft.rows.length-index-1,qty=grade?(left?Math.min(remaining-left,Math.max(1,Math.round(remaining*weights[index]/weight))):remaining):1;remaining-=qty;weight-=weights[index];return {itemcode:row.ITEMCODE,locationcode:row.LOCATIONCODE,lotcode:row.LOTCODE,commonname:row.COMMONNAME||'',contsize:row.CONTSIZE||'',grade_qty:qty,marked_with:parameters.marking?value('task-ribbon')||'N/A':'N/A',grader_username:assigned,snapshotMetrics:{master_uid:row.UNIQUE_ID||row.unique_id||'',onHand:row.PTRONHAND,available:row.PTRAVAILABLE,openStock:getCardOpenStockValue(row),locOnHand:getCardLocationOnHandValue(row),spec:row.SPEC||'',photo:getRowPhotoLink(row,'drive')||''}};});
-            const payload={projectId:draft.id,projectName:value('projectName'),salesrep:repName,salesrepid:pair?.salesrepid||pair?.SALESREPID||rep?.salesrepId||'',customername:customer,consigneename:consignee,project_meta:meta,start_date:value('startDate'),finish_by_date:value('finishByDate'),rows};
-            if(draft.previewOnly)return renderProjectSandboxResult(payload);saveInventoryProjectDraft(payload);draft.busy=true;const button=form.querySelector('[type=submit]');button.disabled=true;status.textContent='Saving project…';
-            try{const result=await inventoryProjectApi('project_create_from_bloom',payload);if(draft.owner!==getSupabaseReadIdentityScope())return false;if(!result?.project?.id||!Array.isArray(result.rows))throw Error('Project receipt is missing. Retry to recover the saved project.');inventoryProjects=[...inventoryProjects.filter(p=>p.id!==result.project.id),result.project];inventoryProjectRows=[...inventoryProjectRows.filter(r=>r.project_id!==result.project.id),...result.rows];cacheInventoryProjects();rememberBloomProjectVariables(meta);try{localStorage.removeItem(inventoryProjectCacheKey()+':draft');}catch{}form.closest('dialog').close();syncRequestTabButtons();if(activeReqTab==='projects'&&isViewVisible('request'))renderQueueInventoryProjects(true);showToast('Inventory Project Created',rows.length+' selected rows added to Que → Projects.');}
-            catch(error){status.textContent=error.message+' Your draft remains on this device; retry to confirm cloud publication.';}finally{draft.busy=false;button.disabled=false;}return false;
-        }
-
         async function addInventoryRowToProject(domId){const item=[...(masterInventory||[]),...(fullInventory||[])].find(row=>String(row.DOM_ID||'')===String(domId));return addInventoryRowsToProject(item?[item]:[]);}
 
         function renderDiseasePestHub() {
@@ -64220,26 +64028,11 @@ function syncDriveReturnedSelectionToolbar() {
             canonicalUserAccessAccount = accountKey;
             access.configure({
                 getSessionIdentity: getCanonicalAccessSessionIdentity,
-                matrixLoader: identity.legacy ? null : () => supabaseClient.from('user_access').select('*').order('username').limit(1000).then(normalizeNavigationAccessRows),
+                matrixLoader: navigationAccessMatrixLoader(identity),
                 repRoster: () => getRequestMappedRepDirectory().options,
                 transport: sendBloomscapesUserAccess,
                 lifecycleTransport: sendBloomscapesUserLifecycle,
-                onChange: detail => {
-                    refreshNavigationDisplayCache();
-                    const self = detail?.self;
-                    if (self?.verified && self.profile?.username === identity.username && self.revision !== canonicalUserAccessRevision) {
-                        canonicalUserAccessRevision = self.revision;
-                        void initializeAppAccessSnapshot({ force: true, reason: 'canonical-access-change' }).catch(() => {});
-                    }
-                    syncAuraAfterCanonicalAccess(detail);
-                    if (document.getElementById('rep-list-container')) filterRepList('');
-                    invalidateRequestViewResolvedCaches();
-                    if (isViewVisible('request')) scheduleRequestRender(0, 0, true);
-                    applyRolePermissions();
-                    updateFooterNavState();
-                    promoteNavigationDisplayAfterAccess();
-                    if (shouldRedirectForConfirmedViewDenial(getCurrentVisibleViewId())) switchView('home');
-                }
+                onChange: detail => refreshCanonicalAccessNavigation(identity,detail)
             });
             if (!identity.legacy) void access.preloadAccessMatrix();
             return access.loadSelf({ force }).catch(() => null);
@@ -65210,7 +65003,7 @@ function syncDriveReturnedSelectionToolbar() {
 
         function setReqTab(tab) {
             const areaRoute = tab === 'suspend-tag' ? 'suspend' : tab === 'pending' ? 'requests' : 'studio';
-            if (typeof allowsBloomscapesAreaSubview === 'function' && !allowsBloomscapesAreaSubview(areaRoute)) return false;
+            if (tab !== 'projects' && typeof allowsBloomscapesAreaSubview === 'function' && !allowsBloomscapesAreaSubview(areaRoute)) return false;
             const nextTab = normalizeRequestTabValue(tab);
             if (!['archived', 'reps'].includes(tab) && !getAuthorizedRequestCategories().includes(nextTab)) {
                 showToast('Access unavailable', 'You do not have permission to open this queue.', true);
@@ -66814,22 +66607,8 @@ function syncDriveReturnedSelectionToolbar() {
             return resolveCanonicalRequestRepName(parts.map(formatPart).filter(Boolean).join(' ').trim());
         }
 
-        function isRequestRepPickerLockedForCurrentUser() {
-            return false;
-        }
-
-        function getLockedRequestRepNameForCurrentUser() {
-            if (!isRequestRepPickerLockedForCurrentUser()) return '';
-            const defaultRepName = getDefaultRequestRepName();
-            if (defaultRepName) return defaultRepName;
-            const rawUser = String(currentUser || currentUserDisplay || '').trim();
-            if (!rawUser) return '';
-            return resolveCanonicalRequestRepName(rawUser.replace(/_/g, ' '));
-        }
-
-
         function resolveRequestRepSelectionForCurrentUser(repName = '', options = {}) {
-            const requestedRepName = resolveCanonicalRequestRepName(repName);
+            const requestedRepName = isRequestRepPickerLockedForCurrentUser() ? getLockedRequestRepNameForCurrentUser() : resolveCanonicalRequestRepName(repName);
             const matrix = typeof resolveUserAccessMatrix === 'function' ? resolveUserAccessMatrix() : null;
             const allowed = !matrix || window.GncUserAccessControl.canRequestSalesRep(matrix, requestedRepName);
             if (requestedRepName && allowed && eligibleRequestRepOptions([{label:requestedRepName}]).length) return requestedRepName;
@@ -68166,7 +67945,7 @@ function syncDriveReturnedSelectionToolbar() {
         }
 
         function canUseAvSalesRepFilter(userOverride = '') {
-            return isFullAppAdministrator(userOverride);
+            return !isBloomscapesDriveTour() && isFullAppAdministrator(userOverride);
         }
 
         function getAvSalesRepOptionKey(repName = '') {
@@ -68231,8 +68010,8 @@ function syncDriveReturnedSelectionToolbar() {
         function getAvRepCustomerOptions() {
             if (!shouldShowRepAvCustomerFilter()) return [];
             const access = getRoleAccessState();
-            const isRepScoped = !!(access && access.isRepLike && !access.isAdmin);
-            const repName = getCurrentAvRepName();
+            const isRepScoped = isBloomscapesDriveTour() || !!(access && access.isRepLike && !access.isAdmin);
+            const repName = isBloomscapesDriveTour() ? getLockedRequestRepNameForCurrentUser() : getCurrentAvRepName();
             if (isRepScoped && !repName) return [];
             const optionMap = new Map();
             const appendOption = (option = null) => {
@@ -81140,126 +80919,6 @@ function syncDriveReturnedSelectionToolbar() {
             panel.classList.remove('hidden');
         }
 
-        function renderRequestDesiredPanel(item = activeItem, detailSourceView = '') {
-            const panel = document.getElementById('det-request-desired-panel');
-            if (!panel) return;
-            const safeDetailSourceView = String(detailSourceView || activeDetailSourceView || lastView || '').trim().toLowerCase();
-            const isManagerApprovalDetail = isManagerApprovalDetailContext(safeDetailSourceView, activeTaskTab);
-            const isEvalTaskDetail = safeDetailSourceView === 'tasks' && isEvalTaskItem(item) && !isManagerApprovalDetail;
-            if (isEvalTaskDetail) {
-                const taskType = normalizeEvalTaskType(firstNonEmptyValue(item && item.EVAL_TASK_TYPE, item && item.eval_task_type, ''));
-                const typeLabel = getEvalTaskTypeLabel(taskType);
-                const typeIcon = getEvalTaskTypeIcon(taskType);
-                const instructions = getEvalTaskInstructions(item) || getEvalTaskDefaultInstructions(taskType);
-                const assignedTo = String(firstNonEmptyValue(item && item.ASSIGNEDTO, item && item.assignedto, '') || '').trim();
-                const priorityValue = String(firstNonEmptyValue(item && item.PRIORITY, item && item.priority, '--') || '--').trim();
-                const ptrValue = getCardPtrOnHandValue(item);
-                const ptrReviewedValue = getCardPtrReviewedValue(item);
-                const ptrAvailableValue = getCardPtrAvailableValue(item);
-                const sLtsValue = getCardOpenStockValue(item);
-                const linkedMasterRow = typeof findLinkedMasterRow === 'function' ? findLinkedMasterRow(item) : null;
-                const sourceCandidate = (value) => {
-                    const text = String(value || '').trim();
-                    const lower = text.toLowerCase();
-                    return text && lower !== EVAL_TASK_ASSIGNMENT && lower !== ACTIVE_REQUEST_TABLE ? text : '';
-                };
-                const sourceValue = String(firstNonEmptyValue(
-                    sourceCandidate(item && item.SOURCE),
-                    sourceCandidate(item && item.source),
-                    sourceCandidate(item && item.MASTER_SOURCE),
-                    sourceCandidate(item && item.master_source),
-                    sourceCandidate(item && item.SOURCECODE),
-                    sourceCandidate(item && item.sourcecode),
-                    sourceCandidate(linkedMasterRow && linkedMasterRow.SOURCE),
-                    sourceCandidate(linkedMasterRow && linkedMasterRow.source),
-                    sourceCandidate(linkedMasterRow && linkedMasterRow.SOURCECODE),
-                    sourceCandidate(linkedMasterRow && linkedMasterRow.sourcecode),
-                    '--'
-                ) || '--').trim();
-                const stat = (label, value) => `<div class="min-w-0 rounded-lg border border-black bg-white px-2 py-1.5 shadow-sm sm:rounded-xl sm:px-3 sm:py-2"><div class="truncate text-[8px] font-black uppercase tracking-[0.12em] text-[#007a4d] sm:text-[9px] sm:tracking-[0.14em]">${escapeShareHtml(label)}</div><div class="mt-0.5 truncate text-[12px] font-black text-slate-900 sm:mt-1 sm:text-sm">${escapeShareHtml(value)}</div></div>`;
-                panel.innerHTML = `<div class="rounded-xl border-2 border-black bg-emerald-50/80 p-2 shadow-sm sm:rounded-2xl sm:p-3">
-                    <div class="mb-2 grid grid-cols-2 gap-1.5 sm:mb-3 sm:grid-cols-6 sm:gap-2">${stat('Priority', priorityValue)}${stat('On hand', ptrValue)}${stat('Review', ptrReviewedValue)}${stat('Available', ptrAvailableValue)}${stat('Open Stock', sLtsValue)}${stat('Source', sourceValue)}</div>
-                    <div class="mb-1.5 inline-flex items-center gap-1.5 rounded-full border border-black bg-white px-2.5 py-1 text-[9px] font-black uppercase tracking-[0.12em] text-[#007a4d] sm:mb-2 sm:gap-2 sm:px-3 sm:text-[10px] sm:tracking-[0.14em]"><i class="ph-bold ${typeIcon} text-xs sm:text-sm"></i><span>${escapeShareHtml(typeLabel)} Eval Task</span></div>
-                    ${assignedTo ? `<div class="mb-1.5 rounded-lg border border-black bg-white px-2 py-1.5 shadow-sm sm:mb-2 sm:rounded-xl sm:px-3 sm:py-2"><div class="text-[8px] font-black uppercase tracking-[0.12em] text-[#007a4d] sm:text-[9px] sm:tracking-[0.14em]">Assigned To</div><div class="mt-0.5 text-[12px] font-black text-slate-900 sm:mt-1 sm:text-sm">${escapeShareHtml(assignedTo)}</div></div>` : ''}
-                    <div class="rounded-lg border border-black bg-white px-2 py-2 text-[13px] font-black leading-4 text-slate-900 sm:rounded-xl sm:px-3 sm:py-3 sm:text-sm sm:leading-5">${escapeShareHtml(instructions)}</div>
-                </div>`;
-                panel.classList.remove('hidden');
-                return;
-            }
-            const managerSubmittedSpec = String(firstNonEmptyValue(item && item.SPEC, item && item.spec, item && item.REQ_SPEC, item && item.req_spec, '') || '').trim();
-            const managerSubmittedCaliper = String(firstNonEmptyValue(item && item.CALIPER, item && item.caliper, item && item.REQ_CALIPER, item && item.req_caliper, '') || '').trim();
-            const managerLocMatchPercent = String(firstNonEmptyValue(item && item.LOC_MATCH_PERCENT, item && item.loc_match_percent, item && item.LOC_MATCH_PCT, item && item.loc_match_pct, item && item.LOC_MATCH, item && item.loc_match, '') || '').trim();
-            const managerLocMatchQty = getManagerLocPhotoMatchQtyValue(item, detailSourceView);
-            const managerAvNote = String(firstNonEmptyValue(
-                item ? getItemDisplayValue(item, 'AV_NOTE', '') : '',
-                item && item.AV_NOTE,
-                item && item.av_note,
-                ''
-            ) || '').trim();
-            const managerPickNote = String(firstNonEmptyValue(item && item.PICK_NOTE, item && item.pick_note, item && item.PICKNOTE, item && item.picknote, '') || '').trim();
-            const managerComments = String(firstNonEmptyValue(item && item.COMMENTS, item && item.comments, item && item.NOTES, item && item.notes, '') || '').trim();
-            const desiredSpec = isManagerApprovalDetail ? (managerSubmittedSpec || getRequestDesiredSpecValue(item)) : getRequestDesiredSpecValue(item);
-            const desiredCaliper = isManagerApprovalDetail ? (managerSubmittedCaliper || getRequestDesiredCaliperValue(item)) : getRequestDesiredCaliperValue(item);
-            const requestNote = isManagerApprovalDetail
-                ? String(firstNonEmptyValue(
-                    typeof getNcrApprovalMessageFromItem === 'function' ? getNcrApprovalMessageFromItem(item) : '',
-                    getRequestRowNoteValue(item),
-                    item && item.SALES_NOTE,
-                    item && item.sales_note,
-                    item && item.LOCATIONNOTE,
-                    item && item.locationnote,
-                    ''
-                ) || '').trim()
-                : getRequestRowNoteValue(item);
-            const requestQty = String(resolveRequestCardQuantity(item) ?? '').trim();
-            const salesRepName = String(firstNonEmptyValue(item && item.REQUESTED_BY, item && item.requested_by, item && item.UPDATED_BY, item && item.updated_by, item && item.SALESREPNAME, item && item.SALESREP, item && item.SALESREPID, '') || '').trim();
-            const customerConsignee = typeof getRequestCustomerConsigneeLabelForItem === 'function'
-                ? getRequestCustomerConsigneeLabelForItem(item)
-                : String(firstNonEmptyValue(item && item.REQ_CUSTOMER, item && item.req_customer, item && item.CUSTOMERNAME, item && item.CONSIGNEENAME, '') || '').trim();
-            const priorityValue = String(firstNonEmptyValue(item && item.PRIORITY, item && item.priority, '--') || '--').trim();
-            const ptrValue = getCardPtrOnHandValue(item);
-            const ptrReviewedValue = getCardPtrReviewedValue(item);
-            const ptrAvailableValue = getCardPtrAvailableValue(item);
-            const sLtsValue = getCardOpenStockValue(item);
-            const reserveValue = normalizeRequestReserveValue(firstNonEmptyValue(item && item.REQ_RESERVE, item && item.req_reserve, 'NO'));
-            if (!item || (!isRequestDetailItem(item, detailSourceView) && !isManagerApprovalDetail)) {
-                panel.classList.add('hidden');
-                panel.innerHTML = '';
-                return;
-            }
-            const displayValue = (value, fallback = 'N/A') => {
-                const text = String(value || '').trim();
-                return text || fallback;
-            };
-            const chip = (label, value) => `<div class="request-desired-chip"><span class="request-desired-label">${escapeShareHtml(label)}</span><span class="request-desired-value">${escapeShareHtml(displayValue(value, '--'))}</span></div>`;
-            const reserveChip = isManagerApprovalDetail
-                ? chip('Reserve', reserveValue)
-                : `<label class="request-desired-chip" for="req-reserve-summary"><span class="request-desired-label">Reserve</span><select id="req-reserve-summary" class="request-desired-reserve-select" onchange="return syncRequestSummaryReserve(this.value)"><option value="NO"${reserveValue === 'NO' ? ' selected' : ''}>NO</option><option value="YES"${reserveValue === 'YES' ? ' selected' : ''}>YES</option></select></label>`;
-            const cell = (label, value, extraClass = '') => `<div class="request-desired-cell ${escapeShareHtml(extraClass)}"><span class="request-desired-label">${escapeShareHtml(label)}</span><span class="request-desired-value"${label === 'Loc Photo Match' ? ' data-manager-loc-photo-match-value' : ''}>${escapeShareHtml(displayValue(value))}</span></div>`;
-            const rowNoteClass = requestNote ? 'request-desired-cell--wide request-desired-cell--row-note-data' : 'request-desired-cell--wide';
-            const managerSubmittedInfoHtml = isManagerApprovalDetail ? `<div class="request-desired-grid mt-2">
-                ${cell('Submitted Spec', managerSubmittedSpec || desiredSpec)}
-                ${cell('Submitted Caliper', managerSubmittedCaliper || desiredCaliper)}
-                ${cell('Loc Match %', managerLocMatchPercent || 'N/A')}
-                ${cell('Loc Photo Match', managerLocMatchQty)}
-                ${cell('AV Note', managerAvNote || 'N/A', 'request-desired-cell--wide')}
-                ${cell('Pick Note', managerPickNote || 'N/A')}
-                ${cell('Comments', managerComments || 'N/A')}
-            </div>` : '';
-            panel.innerHTML = `<div class="request-desired-summary">
-                <div class="request-desired-chips">${chip('Pri', priorityValue)}${chip('On hand', ptrValue)}${chip('Review', ptrReviewedValue)}${chip('Available', ptrAvailableValue)}${chip('Open Stock', sLtsValue)}${chip('Qty', requestQty || '0')}${reserveChip}</div>
-                <div class="request-desired-grid">
-                    ${cell('Sales Rep', salesRepName || 'Unknown Rep')}
-                    ${cell('Customer / Consignee', customerConsignee || 'Unknown Customer')}
-                    ${cell('Row Note', requestNote || 'N/A', rowNoteClass)}
-                    ${cell('Required Spec', desiredSpec)}
-                    ${cell('Required Caliper', desiredCaliper)}
-                </div>
-                ${managerSubmittedInfoHtml}
-            </div>`;
-            panel.classList.remove('hidden');
-        }
-
         /* Request snapshot and header live in assets/request-detail-summary.js. */
 
         function buildRequestOpenInfoCardFromValues(config = {}) {
@@ -86094,6 +85753,7 @@ if (detailSourceView === 'review' || detailSourceView === 'move-up' || (detailSo
         }
 
         function canCurrentUserSeeRequestRepFolder(repName = '') {
+            if (isBloomscapesDriveTour()) return effectiveSalesRepMatches(repName);
             const roleAccess = getRoleAccessState();
             const hasGlobalRequestAccess = canUseGlobalRequestAccess();
             const isCsrScopedUser = !!(roleAccess.isSalesAssistant && !roleAccess.isAdmin && !hasGlobalRequestAccess);
@@ -109884,33 +109544,6 @@ ${folderNote ? `Folder Note: ${folderNote}
             return `<figure style="margin:10px 0 16px;"><figcaption style="font-weight:800;margin-bottom:6px;"><a href="${escapeShareHtml(url)}">Photo ${index}</a> of ${total}</figcaption>${image}</figure>`;
         }
 
-        function parseInlineChatShare(rawBody) {
-            const body = String(rawBody || '');
-            if (body.startsWith('AGDATA_SHARE_V1:')) {
-                try {
-                    const parsed = JSON.parse(body.slice(16));
-                    if (typeof parsed.text === 'string' && Array.isArray(parsed.photos)) {
-                        return {text: parsed.text, photos: [...new Set(parsed.photos.map(directInlinePhotoUrl).filter(Boolean))]};
-                    }
-                } catch (_) { /* Invalid envelopes remain ordinary escaped messages. */ }
-            }
-            const photos = [];
-            let text = body.replace(/https?:\/\/[^\s<>"']+/g, raw => {
-                try {
-                    const url = new URL(raw);
-                    const direct = directInlinePhotoUrl(raw);
-                    if (direct) { photos.push(direct); return ''; }
-                    if (['agmetricapp.com', 'www.agmetricapp.com'].includes(url.hostname) && (url.searchParams.has('gallery') || url.searchParams.has('photo'))) {
-                        const links = [url.searchParams.get('p'), url.searchParams.get('photo')].filter(Boolean).join(',').split(',');
-                        const allowed = links.map(directInlinePhotoUrl).filter(Boolean);
-                        if (allowed.length) { photos.push(...allowed); return url.searchParams.get('title') || ''; }
-                    }
-                } catch (_) { /* Not a supported photo reference. */ }
-                return raw;
-            });
-            return {text: text.trim(), photos: [...new Set(photos)]};
-        }
-
         function buildInlineChatSharePayload(body) {
             const share = parseInlineChatShare(body);
             const html = `<div style="font-family:Arial,Helvetica,sans-serif;line-height:1.45;"><div style="white-space:pre-wrap;">${escapeShareHtml(share.text)}</div>${share.photos.map((url,index) => buildSharePhotoHtml({url,index:index+1,totalCount:share.photos.length})).join('')}</div>`;
@@ -110024,11 +109657,6 @@ ${folderNote ? `Folder Note: ${folderNote}
 
         /* @runtime-fragment assets/detail-item-share.js */
 
-        function isPublicPhotoShareRoute() {
-            const params = new URLSearchParams(window.location.search);
-            return params.has('photo') || params.has('request_id') || params.get('gallery') === '1';
-        }
-
         /* @runtime-fragment assets/public-photo-share.js */
 
         window.renderInlineChatMessage = renderInlineChatMessage;
@@ -110046,22 +109674,6 @@ ${folderNote ? `Folder Note: ${folderNote}
             const lotCode = String(firstNonEmptyValue(row.LOTCODE, row.lotcode, row.LOT, row.lot, '') || '').trim();
             const itemCode = String(firstNonEmptyValue(row.ITEMCODE, row.itemcode, row.ITEM, row.item, '') || '').trim();
             return { commonName, contSize, locationCode, lotCode, itemCode, title: [commonName, contSize, locationCode].filter(Boolean).join(' ') };
-        }
-
-        function buildInventoryShareGalleryUrl(item = null, photoEntries = null) {
-            const photos = Array.isArray(photoEntries) ? photoEntries : getInventorySharePhotoEntries(item);
-            if (!photos.length) return '';
-            const identity = getInventoryShareGalleryIdentity(item);
-            const photoKeys = photos.map((photo) => String(firstNonEmptyValue(photo && photo.href, photo && photo.url, '') || '').trim()).filter(Boolean);
-            if (!photoKeys.length) return '';
-            const url = new URL('https://agmetricapp.com/');
-            url.searchParams.set('gallery', '1');
-            url.searchParams.set('item', identity.itemCode);
-            url.searchParams.set('loc', identity.locationCode);
-            url.searchParams.set('lot', identity.lotCode);
-            url.searchParams.set('p', photoKeys.join(','));
-            url.searchParams.set('title', identity.title);
-            return url.toString();
         }
 
         /* @runtime-fragment assets/inventory-share-text.js */

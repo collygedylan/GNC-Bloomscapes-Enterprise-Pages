@@ -1,27 +1,25 @@
 function canonicalInventoryValue(row, key) {
     return row?.[key] ?? row?.[key.toLowerCase()] ?? '';
 }
-
 function normalizeCanonicalInventoryPart(value) {
     return String(value ?? '').trim().toUpperCase();
 }
-
 function canonicalInventoryRowUid(row) {
     return String(row?.UNIQUE_ID || row?.unique_id || '').trim();
 }
-
 function canonicalInventoryLinkedUid(row) {
     return String(row?.MASTER_ID || row?.master_id || row?.MASTER_UNIQUE_ID || row?.master_unique_id || row?.master_uid || '').trim();
 }
-
 function canonicalInventoryLot(row) {
     const val = canonicalInventoryValue;
     const lot = normalizeCanonicalInventoryPart(val(row, 'LOTCODE')).replace(/[\s_-]+/g, '.').replace(/^20(\d{2})(?=\.)/, '$1');
     const year = normalizeCanonicalInventoryPart(val(row, 'SALEYEAR')).replace(/^20(?=\d{2}$)/, '');
     return /^[A-Z]\d+$/.test(lot) && /^\d{2}$/.test(year) ? `${year}.${lot}` : lot;
 }
-
 function getCanonicalAvLotKey(row) {
+    const exact = physicalRowDiscriminator(row);
+    const discriminator = discriminatedInventoryKey(row, exact);
+    if (exact) return discriminator;
     const part = key => normalizeCanonicalInventoryPart(canonicalInventoryValue(row, key));
     const item = part('ITEMCODE'), location = normalizeCanonicalInventoryLocation(part('LOCATIONCODE'));
     const lot = canonicalInventoryLot(row);
@@ -30,28 +28,25 @@ function getCanonicalAvLotKey(row) {
     const qualified = lot.match(/^(\d{2})\.([A-Z]\d*)$/);
     if (!item || !location || !qualified) return '';
     if ((year && year !== qualified[1]) || (season && season !== qualified[2])) return '';
+    if (discriminator) return discriminator;
     const key = [item, location, lot];
     if (bloomscapesRowFarm(row) === '60-HL') key.push('60-HL');
     return JSON.stringify(key);
 }
-
 function normalizeCanonicalInventoryLocation(value) {
     return normalizeCanonicalInventoryPart(value).replace(/\.+$/, '');
 }
-
 function canonicalInventorySameLocation(row, target) {
     const part = (value, key) => normalizeCanonicalInventoryPart(canonicalInventoryValue(value, key));
     const item = part(target, 'ITEMCODE'), location = normalizeCanonicalInventoryLocation(part(target, 'LOCATIONCODE'));
     return !!item && !!location && part(row, 'ITEMCODE') === item && normalizeCanonicalInventoryLocation(part(row, 'LOCATIONCODE')) === location
         && bloomscapesRowFarm(row) === bloomscapesRowFarm(target);
 }
-
 function canonicalInventorySameLot(row, target) {
     if (!canonicalInventorySameLocation(row, target)) return false;
     const left = canonicalInventoryLot(row), right = canonicalInventoryLot(target);
     return !!left && left === right;
 }
-
 function rankCanonicalInventoryNotes(target, notes) {
     const uid = canonicalInventoryRowUid(target);
     const exact = [], location = [];
@@ -67,19 +62,41 @@ function rankCanonicalInventoryNotes(target, notes) {
     }
     return exact.length ? exact : location;
 }
+function physicalRowDiscriminator(row) {
+    const stored = row?.row_discriminator_key ?? row?.ROW_DISCRIMINATOR_KEY ?? row?.rowDiscriminatorKey;
+    if (typeof stored === 'string' && stored.trim()) return stored.trim();
+    const warehouseid = Number(bloomscapesRowFarm(row, '').split('-')[0]);
+    if (!row?.sched_line_id || !row.itemcode || !row.locationcode || !warehouseid) return '';
+    return scheduleDiscriminatorKey({ ...row, warehouseid, effective_plant_date: effectiveCropPlantDate(row) });
+}
 
-function projectCanonicalInventoryRow(row) {
+function legacyCohortParts(row) {
+    return ['SOURCE', 'DESIGCUST', 'DESIGITEM'].map(key => normalizeCanonicalInventoryPart(canonicalInventoryValue(row, key)));
+}
+function discriminatedInventoryKey(row, key = physicalRowDiscriminator(row)) {
+    const label = field => normalizeCanonicalInventoryPart(canonicalInventoryValue(row, field));
+    const item = label('ITEMCODE');
+    const location = normalizeCanonicalInventoryLocation(label('LOCATIONCODE'));
+    const farm = bloomscapesRowFarm(row, '');
+    if (!item || !location || !farm) return '';
+    if (key) return JSON.stringify(['schedule', farm, item, location, key]);
+    const parts = legacyCohortParts(row);
+    if (!parts.some(Boolean)) return '';
+    return JSON.stringify(['legacy', farm, item, location, canonicalInventoryLot(row), ...parts]);
+}
+
+function projectCanonicalInventoryRow(row, crop) {
     if (!row) return row;
     if (row.__canonicalAvLotRows) {
         return hydrateCanonicalAvLotCard(row, {
-            resolve: source => projectCanonicalInventoryRow(
-                resolveCanonicalInventoryTarget(source, masterInventoryById, masterInventoryByItemCode) || source, { strictNoteOwner:true }),
+            resolve: source => projectCanonicalInventoryRow(source, crop),
             getPhotoUrlList,
             getPhotoEntryDateMs
         });
     }
     const val = canonicalInventoryValue;
-    const target = resolveCanonicalInventoryTarget(row, masterInventoryById, masterInventoryByItemCode) || row;
+    const indexed = resolveCanonicalInventoryTarget(row, masterInventoryById, masterInventoryByItemCode);
+    const target = resolveDiscriminatedInventoryTarget(row, indexed, masterInventoryByItemCode) || row;
     const state = getManagerAssignedColumnState(), scope = getSupabaseReadIdentityScope();
     const code = normalizeCanonicalInventoryPart(val(target, 'ITEMCODE'));
     const notes = state.noteScope === scope ? state.locationSalesNotes?.get(code) : null;
@@ -87,7 +104,23 @@ function projectCanonicalInventoryRow(row) {
     const display = { ...base };
     if (base.SNAPSHOT) display.SNAPSHOT = { ...base.SNAPSHOT };
     if (Array.isArray(base.PHOTOS)) display.photos = display.PHOTOS = base.PHOTOS.slice();
+    applyCanonicalCropFields(display, target, crop);
     return applyActiveDetailEvaluationDraft(display, row);
+}
+
+function applyCanonicalCropFields(display, target, crop) {
+    if (!crop && !discriminatedInventoryKey(target) && !canonicalInventoryValue(target, 'CROP_COHORT')) return;
+    const rows = masterInventoryByItemCode.get(normalizeCanonicalInventoryPart(canonicalInventoryValue(target, 'ITEMCODE'))) || [];
+    Object.assign(display, projectMultiHouseInventoryFields(target, { blockRows: rows, ...crop }));
+    if (Object.hasOwn(display, 'LOC_ON_HAND') || Object.hasOwn(display, 'loc_on_hand')) return;
+    const stock = sumDiscriminatedLocationStock(target, crop?.locationRows ?? rows,
+        row => getCanonicalAvLotNumber(row, ['PTRONHAND', 'PTR_ON_HAND', 'EXT_PTRONHAND', 'ON_HAND', 'ONHAND', 'qty_on_hand', 'onHand', 'oh']));
+    if (stock === null) return;
+    writeCanonicalLocationStock(display, stock);
+}
+
+function writeCanonicalLocationStock(display, stock) {
+    applyCanonicalMetricFamily(display, display.SNAPSHOT, ['LOC_ON_HAND', 'loc_on_hand', 'locOnHand', 'loconhand'], stock, true);
 }
 
 function projectCanonicalInventoryEvidence(row, target, notes) {
@@ -103,7 +136,6 @@ function projectCanonicalInventoryEvidence(row, target, notes) {
     applyCanonicalInventoryMetricAliases(row, target, result, liveQuantity ?? undefined);
     return result;
 }
-
 function getCanonicalAvLotNumber(row, keys) {
     for (const key of keys) {
         const value = canonicalInventoryValue(row, key);
@@ -113,7 +145,6 @@ function getCanonicalAvLotNumber(row, keys) {
     }
     return null;
 }
-
 function calculateCanonicalLocPhotoMatch(row, match, stock = getCanonicalAvLotNumber(row, ['PTRONHAND','PTR_ON_HAND','ON_HAND','ONHAND'])) {
     const value = String(match ?? '').trim();
     if (!/^(?:\d+(?:\.\d*)?|\.\d+)\s*%?$/.test(value)) return null;
@@ -135,6 +166,16 @@ function canonicalInventoryPhotoMatchQuantity(row, match, stored, stock) {
     return quantity ?? saved;
 }
 
+function sumCanonicalAvLotMetric(rows, keys) {
+    const values = rows.map(row => getCanonicalAvLotNumber(row, keys));
+    return values.some(value => value == null) ? null : values.reduce((sum, value) => sum + value, 0);
+}
+
+function getCanonicalAvLotMatch(primary, onHand) {
+    const stored = getCanonicalAvLotNumber(primary, ['LOC_PHOTO_MATCH','LOC_MATCH_QTY']);
+    const pct = getCanonicalAvLotNumber(primary, ['LOC_MATCH_PCT','MATCH_PCT','MATCH']);
+    return canonicalInventoryPhotoMatchQuantity(primary, pct, stored ?? '', onHand);
+}
 function hasCurrentCanonicalAvLotPhotos(row, dependencies) {
     const { getPhotoUrlList, getPhotoEntryDateMs, now = Date.now() } = dependencies;
     const quantity = getCanonicalAvLotNumber(row, ['LOC_PHOTO_MATCH','LOC_MATCH_QTY']);
@@ -146,31 +187,18 @@ function hasCurrentCanonicalAvLotPhotos(row, dependencies) {
         return Number.isFinite(stamp) && stamp <= now && now - stamp <= 10 * 86400000;
     });
 }
-
-function sumCanonicalAvLotMetric(rows, keys) {
-    const values = rows.map(row => getCanonicalAvLotNumber(row, keys));
-    return values.some(value => value == null) ? null : values.reduce((sum, value) => sum + value, 0);
-}
-
-function getCanonicalAvLotMatch(primary, onHand) {
-    const stored = getCanonicalAvLotNumber(primary, ['LOC_PHOTO_MATCH','LOC_MATCH_QTY']);
-    const pct = getCanonicalAvLotNumber(primary, ['LOC_MATCH_PCT','MATCH_PCT','MATCH']);
-    return canonicalInventoryPhotoMatchQuantity(primary, pct, stored ?? '', onHand);
-}
-
 function preserveCanonicalAvLotPhotoOwner(result, primary) {
     for (const key of ['PHOTO_LINK','SAVED_PHOTO_LINK','PHOTOS','PHOTO_URL','PHOTO_DATE','PHOTO_NAME']) {
         const value = canonicalInventoryValue(primary, key);
         result[key] = result[key.toLowerCase()] = value;
     }
 }
-
 function hydrateCanonicalAvLotCard(card, dependencies) {
     const key = getCanonicalAvLotKey(card);
     const candidates = new Map();
     for (const source of card.__canonicalAvLotRows || []) {
         if (!key || getCanonicalAvLotKey(source) !== key) continue;
-        const row = dependencies.resolve(source), uid = canonicalInventoryRowUid(row);
+        const row = dependencies.resolve(source), uid = discriminatedInventoryKey(row) || canonicalInventoryRowUid(row);
         if (uid && getCanonicalAvLotKey(row) === key && !candidates.has(uid)) candidates.set(uid, row);
     }
     const rows = [...candidates.values()];
@@ -192,23 +220,29 @@ function hydrateCanonicalAvLotCard(card, dependencies) {
     applyCanonicalInventoryMetricAliases(card, aggregate, result, quantity ?? undefined);
     return result;
 }
-
 function resolveExactLiveInventoryCard(row) {
     if (!row) return null;
-    const target = resolveCanonicalInventoryTarget(row, masterInventoryById, masterInventoryByItemCode);
+    const indexed = resolveCanonicalInventoryTarget(row, masterInventoryById, masterInventoryByItemCode);
+    const target = resolveDiscriminatedInventoryTarget(row, indexed, masterInventoryByItemCode);
     if (!target) return null;
     const code = normalizeCanonicalInventoryPart(canonicalInventoryValue(target, 'ITEMCODE'));
     const rows = masterInventoryByItemCode.get(code) || [];
-    const atLocation = rows.filter(item => canonicalInventorySameLocation(item, target));
+    const key = discriminatedInventoryKey(target);
+    const members = key ? canonicalPhysicalInventoryMembers(rows) : rows;
+    const atLocation = members.filter(item => canonicalInventorySameLocation(item, target));
     const uid = canonicalInventoryRowUid(target);
-    const selected = atLocation.filter(item => canonicalInventoryRowUid(item) === uid && canonicalInventorySameLot(item, target));
+    const selected = atLocation.filter(item => canonicalInventorySameLot(item, target)
+        && (key ? discriminatedInventoryKey(item) === key : canonicalInventoryRowUid(item) === uid));
     if (!selected.length) return null;
     const state = getManagerAssignedColumnState();
     const notes = state.noteScope === getSupabaseReadIdentityScope() ? state.locationSalesNotes?.get(code) || [] : [];
-    return hydrateLiveInventoryCardDisplay(target, selected, atLocation, rows, {
-        canonical:resolveCanonicalInventoryRow(target), notes,
+    const canonical = resolveCanonicalInventoryRow(target);
+    const display = hydrateLiveInventoryCardDisplay(target, selected, atLocation, members, {
+        canonical, notes,
         normalizeLocation:normalizeCanonicalInventoryPart, calculateMatch:calculateLiveLocPhotoMatch
     });
+    if (key && Object.hasOwn(canonical, 'LOC_ON_HAND')) writeCanonicalLocationStock(display, canonical.LOC_ON_HAND);
+    return display;
 }
 
 function applyCanonicalInventoryNotes(result, target, notes) {
@@ -220,45 +254,6 @@ function applyCanonicalInventoryNotes(result, target, notes) {
         if (value !== undefined) for (const key of keys) result[key] = result[key.toLowerCase()] = value;
     }
 }
-
-function collectCanonicalInventoryPhotos(target, ranked, depleted, dependencies) {
-    const { val, getPhotoUrlList, getPhotoEntryDateMs } = dependencies;
-    const photos = new Map();
-    for (const source of [target, ...(depleted ? [] : ranked)]) {
-        const raw = [source.PHOTOS, source.photos].flatMap(parseCanonicalPhotoMetadata);
-        const urls = ['PHOTO_LINK', 'SAVED_PHOTO_LINK', 'PHOTOS', 'PHOTO_URL'].flatMap(key => getPhotoUrlList(val(source, key)));
-        for (const url of urls) {
-            const stamp = getPhotoEntryDateMs(url, source);
-            if (source !== target && (!Number.isFinite(stamp) || stamp > Date.now() || Date.now() - stamp > 10 * 86400000)) continue;
-            if (photos.has(url)) continue;
-            const metadata = raw.find(entry => entry && typeof entry === 'object' && getPhotoUrlList([entry]).includes(url));
-            photos.set(url, canonicalPhotoMetadataValue(metadata, url, stamp));
-        }
-    }
-    return photos;
-}
-
-function canonicalPhotoMetadataValue(metadata, url, stamp) {
-    if (metadata) return { ...metadata };
-    return Number.isFinite(stamp) ? { url, date: new Date(stamp).toISOString() } : url;
-}
-
-function parseCanonicalPhotoMetadata(value) {
-    if (Array.isArray(value)) return value;
-    if (typeof value !== 'string' || !value.trim().startsWith('[')) return [];
-    try { return JSON.parse(value); } catch { return []; }
-}
-
-function applyCanonicalInventoryPhotos(result, photos, dependencies) {
-    if (!photos.size) return;
-    const { val, getPhotoRetentionFallbackDateMs } = dependencies;
-    result.PHOTO_LINK = result.photo_link = result.SAVED_PHOTO_LINK = [...photos.keys()].join(',');
-    result.PHOTOS = result.photos = [...photos.values()];
-    result.PHOTO_URL = result.photo_url = [...photos.keys()][0];
-    const stamp = getPhotoRetentionFallbackDateMs(result);
-    if (!String(val(result, 'PHOTO_DATE')).trim() && Number.isFinite(stamp)) result.PHOTO_DATE = result.photo_date = new Date(stamp).toISOString();
-}
-
 function applyCanonicalInventoryMetricAliases(row, target, result, quantity) {
     const metricFamilies = [["PTRONHAND", "PTR_ON_HAND", "EXT_PTRONHAND", "ON_HAND", "ONHAND", "onHand", "qty_on_hand", "oh"], ["PTRREVIEWED", "PTR_REVIEWED", "PTRREVIEW", "REVIEWED", "REVIEW", "REVIEW_QTY"], ["PTRAVAILABLE", "PRTAVAILABLE", "AVAILABLE", "AVAILABLE_QTY", "LOC_AVAIL", "LOC_AVAILABLE", "LOCAVA"], ["S_LTS", "OPEN_STOCK", "openStock"], ["LOC_ON_HAND", "locOnHand"], ["LOC_PHOTO_MATCH", "LOC_MATCH_QTY", "CURRENT_PHOTO_MATCH_QTY", "REQ_LOC_MATCH_QTY", "PHOTO_MATCH_QTY", "locPhotoMatch"]];
     const snapshot = row.SNAPSHOT || target.SNAPSHOT ? { ...(row.SNAPSHOT || {}), ...(target.SNAPSHOT || {}) } : null;

@@ -1,12 +1,15 @@
+/** @returns {string} Current Borrowed Help account and farm. */
 function borrowedHelpIdentity() {
     if (!nativeAuthSessionActive || !nativeAuthProfile?.id || window.__agdataSessionBoundary) return '';
     return JSON.stringify([getSupabaseReadIdentityScope(),getBloomscapesFarm()]);
 }
 
+/** @param {string} owner Active Borrowed Help scope. @returns {Promise<object>} Authorized queue receipt. */
 function readBorrowedHelp(owner) {
     return borrowedHelpRpc(owner,'gnc_list_borrowed_help');
 }
 
+/** @param {string} owner Active review scope. @param {number} after Roster cursor. @returns {Promise<object>} Authorized roster page. */
 async function readSuperAdminPreviewPage(owner,after) {
     const receipt = await borrowedHelpRpc(owner,'gnc_preview_access',{p_after:after},18000);
     if (receipt.next !== null && (!Number.isInteger(receipt.next) || receipt.next <= after)) {
@@ -15,6 +18,7 @@ async function readSuperAdminPreviewPage(owner,after) {
     return receipt;
 }
 
+/** @param {string} owner Active review scope. @param {string} username Requested account. @returns {Promise<object|null>} Exact preview profile. */
 async function readExactSuperAdminPreview(owner,username) {
     const {rows} = await runBloomscapesUserDirectory('list');
     const row = rows.find(entry=>entry.id > 0 && entry.fields?.username === username);
@@ -23,6 +27,7 @@ async function readExactSuperAdminPreview(owner,username) {
     return receipt.users.find(profile=>profile.username === username && profile.id === 'user:'+row.id) || null;
 }
 
+/** @param {string} owner Active Borrowed Help scope. @param {string} action Authorized command. @param {string} id Work identity. @param {object} input Command fields. @returns {Promise<object>} Matching command receipt. */
 async function submitBorrowedHelp(owner, action, id, input) {
     const args = {p_id:id};
     if (action === 'request') args.p_input = input;
@@ -47,6 +52,15 @@ async function borrowedHelpRpc(scope, name, args = {}, timeout = 6500) {
     return data;
 }
 
+async function readRequestDirectoryWhenFarmReady(owner,epoch) {
+    const selection = bloomscapesFarmState.selection;
+    if (selection) await selection;
+    if (bloomscapesFarmNeedsConfirmation() || owner !== getRequestModalLookupOwnerSignature()
+        || epoch !== requestMappingSecurityEpoch) return null;
+    return await fetchRequestCustomerMapRows();
+}
+
+/** @param {boolean} force Refresh an already-loaded directory. @returns {Promise<boolean>} Whether the current directory is ready. */
 function prefetchRequestModalCustomerOptions(force = false) {
     if (typeof isParkHillOrderPuller === 'function' && isParkHillOrderPuller()) return Promise.resolve(false);
     if (nativeAuthProfile?.role === 'crew' && canOpenBloomscapesDocksWorkspace('borrowed-work')
@@ -57,8 +71,8 @@ function prefetchRequestModalCustomerOptions(force = false) {
     if (!force && prefetchRequestModalCustomerOptions.completedOwner === signature) return Promise.resolve(true);
     if (prefetchRequestModalCustomerOptions.owner === owner && prefetchRequestModalCustomerOptions.promise) return prefetchRequestModalCustomerOptions.promise;
     const epoch = requestMappingSecurityEpoch;
-    const promise = fetchRequestCustomerMapRows().then(rows => {
-        if (owner !== getRequestModalLookupOwnerSignature() || epoch !== requestMappingSecurityEpoch) return false;
+    const promise = readRequestDirectoryWhenFarmReady(owner,epoch).then(rows => {
+        if (!rows || owner !== getRequestModalLookupOwnerSignature() || epoch !== requestMappingSecurityEpoch) return false;
         customerRepMapRows = rows;
         requestGlobalCustomerOptionsCacheKey = '';
         requestGlobalCustomerOptionsCache = [];

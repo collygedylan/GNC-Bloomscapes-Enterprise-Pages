@@ -1,0 +1,31 @@
+.app-field-evidence-badges {
+    position: absolute;
+    inset: auto 2px 2px;
+    z-index: 1;
+    display: flex;
+    gap: 3px;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.app-field-evidence-badges > span, .app-shear-preset, [data-pull-waterfall] {
+    background: linear-gradient(#103220, #081c12);
+    border: 1px solid #357456;
+    border-radius: .5rem;
+    color: #e0f7e9;
+    padding: .2rem .45rem;
+}
+
+.app-field-evidence-badges > span {
+    max-width: 48%;
+    overflow: hidden;
+    padding: 0 .25rem;
+    font-size: 9px;
+    line-height: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+[data-pull-waterfall] {
+    font-size: .75rem;
+}

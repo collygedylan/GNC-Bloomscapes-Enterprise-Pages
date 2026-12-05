@@ -107,10 +107,12 @@ html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper
 
 html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
 #home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"] > .home-module-tile > span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-line-clamp: unset;
   font-size: var(--home-label) !important;
   font-weight: 700 !important;
   line-height: 1.15 !important;
@@ -145,8 +147,56 @@ html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper
   }
 
   html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
-  #home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"]:not(:has(> :nth-child(7 of button:not([hidden], .hidden)))) {
+  #home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"]:not([data-rendered-module-count="2"], [data-rendered-module-count="4"]):not(:has(> :nth-child(7 of button:not([hidden], .hidden)))) {
     --home-columns: 3;
+  }
+}
+
+html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
+#home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"][data-rendered-module-count="4"] {
+  --home-columns: 2;
+}
+
+@media (min-width: 768px) {
+  html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
+  #home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"][data-rendered-module-count="2"] {
+    --home-columns: 2;
+  }
+}
+
+html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
+#home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"][data-rendered-module-count="20"] {
+  --home-columns: 5 !important;
+}
+
+@media (max-width: 767px), (orientation: portrait) {
+  html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
+  #home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"][data-rendered-module-count="20"] {
+    --home-columns: 4 !important;
+    --home-gap: clamp(2px, 1vmin, 6px);
+    --home-icon: clamp(16px, 5vmin, 26px);
+    --home-label: clamp(10px, 3vmin, 14px);
+  }
+
+  html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
+  #home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"][data-rendered-module-count="20"] > .home-module-tile {
+    padding: 2px !important;
+    gap: 2px !important;
+  }
+}
+
+@media (max-height: 550px) and (orientation: landscape) {
+  html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
+  #home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"][data-rendered-module-count="20"] {
+    --home-gap: 3px;
+    --home-label: 10px;
+    --home-icon: 12px;
+  }
+
+  html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home
+  #home-dashboard-modules #home-dashboard-grid[data-bloomscapes-home="tiles"][data-rendered-module-count="20"] > .home-module-tile {
+    padding: 1px !important;
+    gap: 1px !important;
   }
 }
 

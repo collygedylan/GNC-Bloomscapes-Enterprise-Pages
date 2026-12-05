@@ -1,0 +1,204 @@
+.drive-custom-report-dialog {
+    color-scheme: dark;
+    color: #ecfdf5;
+    background: linear-gradient(160deg, #103220, #081c12);
+    border: 1px solid #438266;
+    border-radius: 14px;
+    width: min(740px, calc(100vw - 24px));
+    max-height: min(86dvh, 850px);
+    padding: clamp(12px, 3vw, 22px);
+    overflow: auto;
+}
+.drive-custom-report-dialog::backdrop { background: #020e09b8; }
+.drive-custom-report-dialog :is(h2, h3, legend) { color: #ecfdf5; font-weight: 750; }
+.drive-custom-report-dialog h2 { font-size: 1.25rem; }
+.drive-custom-report-dialog form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.drive-custom-report-dialog form > :not(button) { grid-column: 1 / -1; }
+.drive-custom-report-dialog label { display: flex; gap: 8px; align-items: center; min-height: 34px; }
+.drive-custom-report-dialog button,
+.drive-custom-report-dialog :is(input:not([type]), select),
+.drive-custom-report-actions :is(button, select) {
+    min-height: 40px;
+    color: #ecfdf5;
+    background: #0b2417;
+    border: 1px solid #438266;
+    border-radius: 8px;
+    padding: 5px 9px;
+}
+.drive-custom-report-dialog button:disabled { opacity: .55; }
+.drive-custom-report-dialog button[type=submit] { background: #166844; font-weight: 750; }
+.drive-custom-report-dialog :is(input:focus-visible, button:focus-visible, select:focus-visible),
+.drive-custom-report-actions :focus-visible { outline: 2px solid #a7f3d0; outline-offset: 2px; }
+.drive-custom-report-dialog fieldset { display: flex; gap: 8px; flex-wrap: wrap; border: 1px solid #438266; border-radius: 10px; padding: 10px; }
+.drive-custom-report-dialog input[type=checkbox], .drive-custom-report-dialog input[type=radio] { accent-color: #40c88a; }
+.drive-custom-report-dialog output { color: #a7f3d0; font-weight: 700; }
+.drive-custom-report-dialog [role=alert]:empty { display: none; }
+.drive-custom-rule { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 7px; margin-bottom: 7px; }
+.drive-custom-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); width: 100%; max-height: 216px; overflow: auto; }
+.drive-custom-report-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px; color: #ecfdf5; }
+.drive-custom-report-actions[hidden] { display: none; }
+.drive-custom-report-actions strong { margin-right: auto; }
+[data-drive-custom-toolbar] { gap: 4px; background: #0b2919; }
+[data-drive-custom-toolbar] button { min-height: 32px; }
+.drive-custom-field { display: inline-flex; gap: 4px; border-radius: 8px; background: #103220; color: #d1fae5; padding: 2px 6px; margin: 2px; font-size: 12px; }
+@media (max-width: 580px) {
+    .drive-custom-rule { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .drive-custom-report-dialog label:has(> input:not([type])) { display: grid; }
+}
+
+[data-drive-crop-reports] [data-drive-report-trigger] { min-height: 40px; padding: 6px 18px 6px 10px; border: 1px solid #438266; border-radius: 8px; color: #ecfdf5; }
+html body #app-wrapper #view-drive [data-drive-crop-reports] [data-drive-report-trigger] {
+    display: block;
+    transform: none !important;
+    padding-inline-end: 18px !important;
+    text-align: start;
+    background-color: var(--bg-surface-muted);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23ecfdf5' stroke-width='1.5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 5px center;
+}
+#drive-report-menu {
+    position: fixed;
+    inset: 0;
+    box-sizing: border-box;
+    width: min(calc(100vw - 32px), 56rem);
+    max-width: none !important;
+    height: min(calc(var(--visual-height, 100dvh) - .35rem), 54rem);
+    max-height: none !important;
+    margin: auto;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid #387c5b;
+    border-radius: 1.35rem;
+    background: #0a1c14;
+    color: #e1ffee;
+    white-space: normal;
+    box-shadow: 0 1rem 3rem #0008;
+}
+#drive-report-menu[open] {
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+#drive-report-menu::backdrop { background: rgb(2 6 23 / 55%); }
+#drive-report-menu [hidden] { display: none !important; }
+.drive-report-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    border-bottom: 1px solid #2d6048;
+}
+.drive-report-modal-header h2 { margin: 0; font-size: 20px; font-weight: 900; }
+.drive-report-modal-eyebrow,
+#drive-report-menu output {
+    color: #9ae8bc;
+    font-size: 11px;
+    font-weight: 900;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+}
+#drive-report-menu output {
+    flex: none;
+    padding: 6px 12px;
+    border: 1px solid #387c5b;
+    border-radius: 999px;
+    background: #143829;
+}
+.drive-report-modal-search { padding: 12px 12px 8px; }
+#drive-report-menu input[type="search"] {
+    width: 100%;
+    min-height: 42px;
+    padding: 0 12px;
+    border: 1px solid #387c5b;
+    background: #102c20;
+    color: #e1ffee;
+}
+#drive-report-menu [data-drive-report-choices] {
+    grid-area: 3 / 1;
+    min-height: 0;
+    margin: 0 12px 12px;
+    padding: 8px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid #2d6048;
+    border-radius: 16px;
+}
+#drive-report-menu [data-drive-report-empty] {
+    grid-area: 3 / 1;
+    align-self: start;
+    justify-self: center;
+    margin-top: 24px;
+    pointer-events: none;
+}
+#drive-report-menu label {
+    display: flex;
+    align-items: center;
+    min-height: 52px;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px solid #305b45;
+    border-radius: 16px;
+    background: #103220;
+    font-weight: 700;
+    cursor: pointer;
+}
+#drive-report-menu label + label { margin-top: 8px; }
+#drive-report-menu label:has(:checked) { background: #184932; border-color: #75e4a5; }
+#drive-report-menu input[type="checkbox"] {
+    flex: none;
+    appearance: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 1px solid #387c5b;
+    border-radius: 6px;
+    background: #0a1c14;
+}
+#drive-report-menu input[type="checkbox"]:checked::before {
+    content: '';
+    width: 10px;
+    height: 6px;
+    border: solid #c8ffe0;
+    border-width: 0 0 2px 2px;
+    transform: translateY(-1px) rotate(-45deg);
+}
+#drive-report-menu input[type="checkbox"]:focus-visible {
+    outline: 2px solid #9ae8bc;
+    outline-offset: 2px;
+}
+.drive-report-modal-footer {
+    grid-area: 4 / 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    padding: 12px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    border-top: 1px solid #2d6048;
+}
+html body #app-wrapper #view-drive [data-drive-crop-reports] #drive-report-menu button {
+    height: 44px !important;
+    min-height: 44px !important;
+    max-height: 44px !important;
+    border: 1px solid #387c5b;
+    border-radius: 16px !important;
+    background: #103220;
+    color: #e1ffee;
+    font-size: 11px !important;
+    font-weight: 900;
+    letter-spacing: .03em !important;
+    text-transform: uppercase;
+}
+html body #app-wrapper #view-drive [data-drive-crop-reports] #drive-report-menu [data-drive-report-done] {
+    background: #15804d;
+    color: white;
+}
+@media (max-width: 639px) {
+    #drive-report-menu {
+        inset: auto 0 0;
+        width: 100dvw;
+        margin: 0;
+        border-radius: 1.35rem 1.35rem 0 0;
+    }
+}

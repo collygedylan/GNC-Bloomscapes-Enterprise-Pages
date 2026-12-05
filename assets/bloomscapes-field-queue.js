@@ -200,7 +200,9 @@ const BLOOMSCAPES_JOB_BOARD = [
 /** @returns {string[][]} */
 function bloomscapesJobBoardCategories() {
     const allowed = getAuthorizedRequestCategories();
-    return BLOOMSCAPES_JOB_BOARD.filter(([tab])=>allowed.includes(tab));
+    const board=document.documentElement.hasAttribute('data-agmetric-shadow')
+        ? [...BLOOMSCAPES_JOB_BOARD,['eval-work','Eval Work']] : BLOOMSCAPES_JOB_BOARD;
+    return board.filter(([tab])=>allowed.includes(tab));
 }
 
 
@@ -356,6 +358,10 @@ function applyBloomscapesBlockLifecycleReceipt(receipt) {
 function getScopedRequestItems(items = requestsInventory, options = {}) {
     const sourceItems = Array.isArray(items) ? items : [];
     const preview = typeof borrowedHelpPreview === 'function' && borrowedHelpPreview();
+    if (isBloomscapesDriveTour()) {
+        const allowed = preview || getRequestCapabilities()?.canViewQueue;
+        return allowed ? sourceItems.filter(row=>isQueueOwnerVisible(row,'pending')) : [];
+    }
     if (preview) return sourceItems.filter(row=>bloomscapesFarmRowIsVisible(row) && previewShowsQueueRow(preview,row,activeReqTab));
     const capabilities = getRequestCapabilities();
     const requestScopeMode = capabilities ? capabilities.scope : 'none';

@@ -88,12 +88,6 @@ function phShippingHomeCard(receipt) {
     return `<button type="button" class="home-dashboard-tile" onclick="return switchView('shipping')">${escapeHtml('🚚 Open My WingDing Load'+summary)}</button>`;
 }
 
-function phShippingTelemetry(load) {
-    if (!load) return '<small>Route estimate unavailable</small>';
-    return '<small data-ph-load-metrics>⛽ '+load.fuelGal.toFixed(2)+' gal · ⏱️ Get: '+load.getLoadMin
-        +'m · 📦 Unload ('+esc(load.dockLabel)+'): '+load.unloadMin+'m</small>';
-}
-
 function phShippingSeriesSummary(series) {
     if (!series) return '';
     return '<small data-ph-shuttle-totals>'+series.trips+' shuttle trips · ⛽ '+series.fuelGal.toFixed(2)
@@ -115,7 +109,9 @@ function phShippingSummary(load,drill = true) {
     const start = drill ? '<button type="button" data-shipping-load="'+esc(load.id)+'"' : '<header data-ph-load-header="'+esc(load.id)+'"';
     return start+' class="ph-shipping-summary"><span><b>'+esc(heading)+'</b> '+esc(crew)
         +'</span><strong class="ph-shipping-wdu">'+weight+' / 650 WDU</strong><small>'+load.manifest.length+' Stops · Total Qty '+total+'</small>'
-        +phShippingTelemetry(load.estimate)+phShippingSeriesSummary(load.series)+(drill ? '<i aria-hidden="true">›</i></button>' : '</header>');
+        +(phSignedInTripTelemetry() ? (phBuggyMetricPills(load.estimate,2) || '<small>Route estimate unavailable</small>')
+            +phShippingSeriesSummary(load.series) : '')
+        +(drill ? '<i aria-hidden="true">›</i></button>' : '</header>');
 }
 
 /**
@@ -255,6 +251,7 @@ function redrawPhShippingView() {
     wet.textContent = water ? phShippingWetSummary(state.receipt?.rows || [],water) : '';
     header.replaceChildren();
     const hasRows = selected ? paintPhShippingStops(root,state,selected) : paintPhShippingBoard(root,state,loads);
+    paintPhSocRoutes(root,state.manager && !state.preview && !selected ? state.receipt?.soc_stops : null);
     root.querySelector('[data-shipping-status]').textContent = phShippingStatus(state,hasRows);
     if (state.receipt && !state.receipt.buggy && state.teamOnly) {
         header.innerHTML = renderCompactToolbarButton('data-shipping-action','deal','🔄 Get Next Buggy');
@@ -273,7 +270,7 @@ async function runPhShippingCommand(state,action,input = {}) {
     if (state.pending || !phShippingIsCurrent(state) || action !== 'list' && !state.edit) return;
     state.error = '';
     try {
-        state.pending = state.preview ? requestPhShippingPreview(state.preview) : requestOrderPull(action,input);
+        state.pending = state.preview ? requestPhShippingPreview(state.preview) : requestOrderPull(action,input,state.manager);
         if (!state.receipt) redrawPhShippingView();
         const receipt = await state.pending;
         if (currentPhShippingState() === state) state.receipt = phShippingScopedReceipt(receipt,state.username,state.manager);

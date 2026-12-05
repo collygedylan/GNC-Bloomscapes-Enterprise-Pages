@@ -1,14 +1,36 @@
+
+function renderProductionDropProgress(modal,state) {
+    modal.querySelector('[data-sync-overall]').value=state?.percent || 0;
+    modal.querySelector('[data-sync-elapsed]').textContent=state?.scan ? state.scan.published+' files published' : '';
+    modal.querySelector('[data-sync-badge]').textContent=state?.error ||
+        (state?.scan ? '25 Pending folders checked' : state?.active ? 'Checking 25 Pending folders' : 'Ready');
+    modal.querySelector('[data-sync-run]').disabled=state?.active===true;
+    modal.querySelector('[data-sync-cards]').replaceChildren();
+}
+
+/**
+ * @param {HTMLElement} modal Current account's progress panel.
+ * @returns {void} Render its authorized sync progress.
+ */
 function renderSelectedErpSyncModal(modal) {
     const state = getSelectedErpSyncState();
+    if (usesProductionDropScan()) return renderProductionDropProgress(modal,state);
     const selected = getSelectedErpSyncKeys();
-    mountErpTargetSelection(modal,selected,state?.active===true);
+    const schedule = new Map(getHomeScheduleProgress());
+    const busy = isHomeScheduleSyncActive();
+    mountErpTargetSelection(modal,selected,busy || state?.active===true);
     modal.querySelector('[data-sync-overall]').value=state?.percent || 0;
     modal.querySelector('[data-sync-elapsed]').textContent=(state?.percent || 0)+'%';
     const stage = state?.operation ? '[Stage '+state.operation.number+' / 5] '+state.operation.name : state ? `[Stage ${state.index+1} / ${state.targets.length}]` : 'Ready';
-    modal.querySelector('[data-sync-badge]').textContent=state?.error || (state?.percent===100 && !state.active ? 'Completed' : stage);
-    modal.querySelector('[data-sync-run]').disabled=state?.active===true;
-    modal.querySelector('[data-sync-cards]').innerHTML=(state?.targets || selectErpSyncTargets(selected)).map((target,index)=>
-        renderSelectedErpTargetCard(target,state?.stages[index],index,state?.targets.length || selected.length)).join('');
+    const waiting = [...schedule].some(([key,receipt])=>homeScheduleWaitingLabel(getErpSyncTarget(key),receipt));
+    modal.querySelector('[data-sync-badge]').textContent=state?.error
+        || (waiting ? 'Waiting for provider' : state?.percent===100 && !state.active ? 'Completed' : stage);
+    const run = modal.querySelector('[data-sync-run]');
+    run.onclick = startHomeSyncSelection;
+    run.disabled = busy || state?.active === true;
+    const cards = state?.targets || selectErpSyncTargets(selected.filter(key => !isHomeScheduleTarget(key)));
+    modal.querySelector('[data-sync-cards]').innerHTML = cards.map((target,index)=>
+        renderSelectedErpTargetCard(target,state?.stages[index],index,cards.length)).join('') + renderHomeScheduleReceipts(schedule);
 }
 
 function mountErpTargetSelection(modal,selected,busy) {
@@ -27,9 +49,20 @@ function mountErpTargetSelection(modal,selected,busy) {
 function commitErpTargetSelection(event) {
     const choices=event.currentTarget;
     const keys=[...choices.querySelectorAll('input:checked')].map(input=>input.value);
-    try { setSelectedErpSyncKeys(keys); }
+    try { setSelectedErpSyncKeys([...keys, ...getSelectedErpSyncKeys().filter(isHomeScheduleTarget)]); }
     catch (error) { showToast('ERP selection',error.message,true); }
     renderErpSyncProgressModal();
+}
+
+function renderHomeScheduleReceipts(receipts) {
+    return [...receipts].map(([key,receipt]) => {
+        const target = getErpSyncTarget(key);
+        const waiting = homeScheduleWaitingLabel(target,receipt);
+        const label = waiting || (receipt.status === 'failed' ? 'Worker failed' : receipt.status === 'queued' ? 'Worker running' : 'Worker receipt received');
+        const badge = waiting ? 'class="home-schedule-waiting" style="display:inline-flex;border:1px solid #c59035;border-radius:999px;padding:3px 8px;color:#fde68a;background:#103220"' : '';
+        return `<article class="erp-sync-file" data-sync-file="${key}"><strong>${target.label}</strong>
+            <div role="status" ${badge}>${escapeDashboardSyncText(label)}</div></article>`;
+    }).join('');
 }
 
 function renderSelectedErpTargetCard(target,stage,index,total) {

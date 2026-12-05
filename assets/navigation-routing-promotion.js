@@ -65,3 +65,49 @@ function promoteNavigationDisplayAfterAccess() {
     scheduleUiRender(`navigation-access-ready:${pending.viewId}`, () => applyNavigationDisplayPromotion(pending));
     return true;
 }
+
+const stagingProductionView = 'grower-inspections';
+
+function stagingProductionContext() {
+    const username = currentUser;
+    const owner = getSupabaseReadIdentityScope();
+    const farm = getBloomscapesFarm();
+    const active = () => Boolean(nativeAuthSessionActive && nativeAuthProfile?.username === username
+        && !borrowedHelpPreview() && !bloomscapesFarmNeedsConfirmation() && !window.__agdataSessionBoundary
+        && owner === getSupabaseReadIdentityScope() && farm === getBloomscapesFarm());
+    async function send(body) {
+        if (!active()) throw new Error('The Production session has changed.');
+        return await postAppFunctionJson(APP_API_FUNCTION_URL,body,{timeoutMs:10000,label:'Production'});
+    }
+    return {owner,username,farm,active,client:getSupabaseBrowserClient(),
+        inventory:bloomscapesWorkBrowserRows,
+        pendingInventory:() => active() ? bloomscapesFarmState.selection : null,send};
+}
+
+/** @param {string} view Requested route. @returns {boolean|null} Verified Production grant or an unrelated route. */
+function stagingProductionRouteGrant(view) {
+    if (view !== stagingProductionView) return null;
+    return window.GncStagingOperations?.stagingProductionAllowed(stagingProductionContext()) === true;
+}
+
+/** @param {HTMLElement} grid Active Home grid. @returns {void} Refreshes the farm's Production permission. */
+function refreshStagingProductionTile(grid) {
+    if (!grid.querySelector('#home-tile-'+stagingProductionView)) return;
+    window.GncStagingOperations?.checkStagingProductionAccess(stagingProductionContext(),
+        () => syncBloomscapesHomeTileVisibility(grid));
+}
+
+/** @returns {boolean} Whether the authorized Production route can open. */
+function prepareStagingProductionRoute() {
+    if (!stagingProductionRouteGrant(stagingProductionView)) return false;
+    let root = getViewElementById(stagingProductionView);
+    if (!root) {
+        root = document.createElement('section');
+        root.id = 'view-' + stagingProductionView;
+        root.className = 'hidden';
+        TRACKED_VIEW_IDS.push(stagingProductionView);
+        document.getElementById('view-wrapper').append(root);
+        moduleSearchSelectors[stagingProductionView] = '[data-grower-search]';
+    }
+    return window.GncStagingOperations.mountStagingProduction(root,stagingProductionContext());
+}

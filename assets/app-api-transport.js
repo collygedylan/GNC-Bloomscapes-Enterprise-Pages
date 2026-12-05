@@ -1,12 +1,9 @@
 async function fetchDetachedReclassResponse(url, options, timeoutMs, label) {
     const { signal, ...request } = options;
     if (signal?.aborted) throw Object.assign(new Error(label + ' was not started.'), { code: 'REQUEST_ABORTED' });
-    // Fetch keepalive limits the aggregate outstanding request bodies to 64 KiB.
-    // A large worksheet still uses an independent request and durable replay.
-    const keepalive = new TextEncoder().encode(request.body || '').byteLength <= 60 * 1024;
     let timer;
     try {
-        const response = fetch(url, { ...request, keepalive, referrerPolicy: 'no-referrer' });
+        const response = fetch(url, { ...request, keepalive: false, referrerPolicy: 'no-referrer' });
         const deadline = new Promise((_, reject) => {
             timer = setTimeout(() => reject(Object.assign(new Error(label + ' confirmation timed out.'),
                 { code: 'TRANSPORT_TIMEOUT', outcomeUncertain: true })), timeoutMs);
@@ -57,10 +54,9 @@ async function fetchTimedTransport(url, options, timeoutMs, photoTimeout, consum
         if (!retainBodyDeadline) deadline.stop();
     }
 }
-
 async function fetchWithTimeout(url, options = {}, timeoutMs = SUPABASE_WRITE_TIMEOUT_MS, label = 'Request', consumeResponse) {
     options = options && typeof options === 'object' ? options : {};
-    options = {...options, method:options.method ?? url?.method, signal:options.signal ?? url?.signal};
+    options = {...options, keepalive:false, method:options.method ?? url?.method, signal:options.signal ?? url?.signal};
     if (isDirectOperationalTransport(url)) options = {...options, cache:'no-store', referrerPolicy:'no-referrer'};
     if (options.signal?.aborted) throw Object.assign(new Error(`${label} cancelled.`), { code: 'REQUEST_ABORTED' });
     const startedView = typeof document !== 'undefined' ? document.body?.dataset?.currentView : '';
@@ -98,7 +94,6 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = SUPABASE_WRITE_TI
         throw error;
     }
 }
-
 function createSupabaseTransportClient(sdk, url, key, readAccessToken) {
     const client = sdk.createClient(url, key, {
         global:{fetch:fetchObservedSupabaseRequest},
@@ -146,7 +141,6 @@ async function fetchObservedSupabaseRequest(input, init) {
         throw error;
     }
 }
-
 async function postReclassRecoveryRpc(payload, options, scope, refresh = false) {
     if (scope !== getSupabaseReadIdentityScope() || options.signal?.aborted) throw staleSupabaseReadScopeError();
     const headers = await getNativeAuthRequestHeaders(refresh);
@@ -172,15 +166,6 @@ async function decodeAppFunctionResponse(response, signal) {
     try { payload = text ? JSON.parse(text) : null; } catch { payload = text || null; }
     if (payload?.force_reload && payload.latest_version) void window.forceAgDataVersionUpgrade?.(payload.latest_version, APP_SHELL_VERSION, {reason:'app-api-cutover'});
     return payload;
-}
-function fetchPublicRequestPhotoShare(requestId) {
-    const request = {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json', apikey: SUPABASE_KEY},
-        body: JSON.stringify({action: 'public_request_photos', request_id: requestId})
-    };
-    return fetchWithTimeout(APP_API_FUNCTION_URL, request, 8000, 'Public request share',
-        async response => ({response, result: await response.json()}));
 }
 function reportAppFunctionFailure(action, body, response, responseCode) {
     if (body.mode==='create' && response.status===409 && responseCode==='AURA_LOCAL_CONVERSATION_ONLY') return;
@@ -305,7 +290,7 @@ async function postAppFunctionAttempt(url, body, options = {}) {
     const readHeaders = () => waitForOperationalPrerequisite(() => getNativeAuthRequestHeaders().catch(() => null), headerOptions);
     const passiveRead = isRecoverableOperationalRead(body || {});
     let nativeHeaders = safeOptions.nativeHeaders || getPassiveNativeAuthRequestHeaders();
-    if (!nativeHeaders?.Authorization && !passiveRead) nativeHeaders = await readHeaders();
+    if (action !== 'login' && !nativeHeaders?.Authorization && !passiveRead) nativeHeaders = await readHeaders();
     if (!nativeHeaders?.Authorization && passiveRead && nativeReadRequiresRls()) throw nativeSessionRecoveryError();
     if (bridgeOwner && !nativeHeaders?.Authorization) nativeHeaders = await readHeaders();
     if (bridgeOwner && !nativeHeaders?.Authorization) throw nativeSessionRecoveryError();
@@ -318,7 +303,7 @@ async function postAppFunctionAttempt(url, body, options = {}) {
     applyAppApiSessionHeaders(headers, nativeHeaders, safeOptions.includeSession !== false);
     const detached = action === 'inventory_reclass_move' && safeOptions.detachedReclass;
     const request = buildAppFunctionFetchRequest(body, safeOptions, headers, detached);
-    const timeout = Number(safeOptions.timeoutMs || 18000);
+    const timeout = action === 'login' ? 18000 : Number(safeOptions.timeoutMs || 18000);
     const {response, payload} = await fetchAppFunctionPayload(url, request, timeout, String(safeOptions.label || 'App Function'), detached);
     if (!current()) throw staleSupabaseReadScopeError();
     if (!response.ok) {

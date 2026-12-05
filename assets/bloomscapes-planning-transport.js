@@ -1,6 +1,17 @@
+/** Bind nursery reads and saves to the mounted account.
+ * @param {string} identity Account read scope.
+ * @returns {Function} Transport exposing the server-confirmed edit capability.
+ */
 function createBloomscapesNurseryTransport(identity) {
-    const request=command=>requestBloomscapesNurseryCommand(identity,command);
-    return Object.assign(request,{publishedReferences:true});
+    const request=async command=>{
+        const result=await requestBloomscapesNurseryCommand(identity,command);
+        if (command.operation==='read') {
+            request.canEditReferences=result.canEditReferences===true;
+            request.canReviewHistorical=result.canReviewHistorical===true;
+        }
+        return result;
+    };
+    return Object.assign(request,{publishedReferences:true,requiresApprovalReceipt:document.documentElement.hasAttribute('data-agmetric-shadow')});
 }
 
 async function requestBloomscapesNurseryCommand(identity, {table,operation,payload}) {
@@ -22,6 +33,10 @@ async function requestBloomscapesNurseryCommand(identity, {table,operation,paylo
     return result;
 }
 
+/** Read bounded pages for the active farm and inventory scope.
+ * @param {object} scope Farm, block and optional item.
+ * @returns {Promise<Array>} Matching published planning rows.
+ */
 async function readBloomscapesPlanning(scope) {
     const {client,owner}=await requireBloomscapesSession();
     const rows=[];

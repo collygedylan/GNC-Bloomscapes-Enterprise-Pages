@@ -1,4 +1,4 @@
-
+/** @param {object} error Dispatch failure. @returns {boolean} Whether a bounded retry may succeed. */
 function isOperationalTransientError(error) {
     const code = String(error?.code || error?.sqlState || '').toUpperCase();
     const message = String(error?.message || '');
@@ -8,6 +8,7 @@ function isOperationalTransientError(error) {
         || /lock timeout|lock_not_available|failed to fetch|network|timed out/i.test(message);
 }
 
+/** @param {number} delay Backoff milliseconds. @param {AbortSignal} signal Caller cancellation. @returns {Promise<void>} Completed backoff. */
 async function waitForOperationalRetry(delay, signal) {
     if (signal?.aborted) throw Object.assign(new Error('RPC retry cancelled.'), {code:'REQUEST_ABORTED'});
     await new Promise((resolve, reject) => {
@@ -20,10 +21,12 @@ async function waitForOperationalRetry(delay, signal) {
     });
 }
 
+/** @param {Function} send One RPC attempt. @param {object} options Scope and retry policy. @returns {Promise<object>} Final attempt result. */
 async function retryOperationalRpc(send, {safe, current, signal, wait = waitForOperationalRetry, random = Math.random}) {
     return runOperationalRpcRetry(send, {safe,current,signal,wait,random,isTransient:isOperationalTransientError});
 }
 
+/** @param {string} url REST endpoint. @param {object} options Request options. @param {Function} send One transport attempt. @param {Function} consumeResponse Optional custom response reader. @returns {Promise<Response>} Scoped read result. */
 function recoverDirectOperationalRead(url, options, send, consumeResponse) {
     const target = String(url?.url || url);
     if (consumeResponse || !target.startsWith(SUPABASE_URL + '/rest/v1/')
@@ -33,23 +36,26 @@ function recoverDirectOperationalRead(url, options, send, consumeResponse) {
     return retryOperationalRpc(send, {safe:true, current, signal:options.signal});
 }
 
+/** @param {object} body App API command. @returns {boolean} Whether the command is a replayable read. */
 function isRecoverableOperationalRead(body = {}) {
     return ['dataset_read','inventory_read','manual_sync_status'].includes(body.action)
         || body.action === 'request_work' && body.operation === 'capabilities';
 }
 
+/** @param {string} url Request endpoint. @param {object} options Request options. @returns {boolean} Whether the request is a replayable read. */
 function isRecoverableRequestRead(url, options = {}) {
     if (/^(GET|HEAD)$/i.test(options.method || 'GET') || /\/rest\/v1\/rpc\/(get_|read_|list_)/i.test(String(url))) return true;
     if (url !== APP_API_FUNCTION_URL || typeof options.body !== 'string') return false;
     try { return isRecoverableOperationalRead(JSON.parse(options.body)); } catch { return false; }
 }
 
-async function recoverMutationRpcHeaders(headerOptions,inScope) {
+async function recoverOperationalRpcHeaders(headerOptions,inScope) {
     const initial = await waitForOperationalPrerequisite(() => getNativeAuthRequestHeaders().catch(() => null),headerOptions);
     if (initial?.Authorization || !inScope()) return initial;
     return waitForOperationalPrerequisite(() => getNativeAuthRequestHeaders(true).catch(() => null),headerOptions);
 }
 
+/** @param {string} rpcName Requested RPC. @param {object} body Arguments. @param {object} requestOptions Cancellation and scope. @returns {Promise<object>} Verified native headers and encoded request. */
 async function prepareRpcAuthorization(rpcName, body, requestOptions) {
             const rpcScope = getSupabaseReadIdentityScope();
             const rpcEpoch = nativeAuthRecoveryEpoch;
@@ -57,8 +63,9 @@ async function prepareRpcAuthorization(rpcName, body, requestOptions) {
             const headerOptions = {current:inScope, signal:requestOptions.signal,
                 timeoutMs:Math.max(15000, Number(requestOptions.timeoutMs) || SUPABASE_WRITE_TIMEOUT_MS)};
             let nativeHeaders = getPassiveNativeAuthRequestHeaders();
-            if (!/^(get_|read_|list_)/.test(rpcName) && !nativeHeaders?.Authorization && inScope() && nativeReadRequiresRls()) {
-                nativeHeaders = await recoverMutationRpcHeaders(headerOptions,inScope);
+            const needsCredential = rpcName === 'get_request_capabilities' || !/^(get_|read_|list_)/.test(rpcName);
+            if (needsCredential && !nativeHeaders?.Authorization && inScope() && nativeReadRequiresRls()) {
+                nativeHeaders = await recoverOperationalRpcHeaders(headerOptions,inScope);
             }
             if (!inScope()) throw staleSupabaseReadScopeError();
             if (requestOptions.requestSubmissionOwnerKey && (requestOptions.requestSubmissionOwnerKey !== getRequestSubmissionOwnerKey()
@@ -75,6 +82,7 @@ async function prepareRpcAuthorization(rpcName, body, requestOptions) {
             return { inScope, nativeHeaders, requestBody };
         }
 
+/** @param {Response} response Native response. @param {string} rpcName Requested RPC. @param {object} body Arguments. @param {object} request Request options. @param {number} timeoutMs Deadline. @param {Function} inScope Current actor fence. @returns {Promise<object>} Verified RPC data. */
 async function finishSupabaseRpc(response, rpcName, body, request, timeoutMs, inScope) {
             if (response.status === 401 && inScope()) {
                 const failure = await response.clone().json().catch(() => null);
@@ -106,6 +114,7 @@ async function finishSupabaseRpc(response, rpcName, body, request, timeoutMs, in
             return redactEvalSensitiveData(text ? JSON.parse(text) : null);
         }
 
+/** @param {string} functionName Requested RPC. @param {object} body Arguments. @param {object} requestOptions Cancellation and scope. @returns {Promise<object>} Verified RPC data. */
 async function supabaseRpc(functionName, body = {}, requestOptions = {}) {
             const rpcName = String(functionName || '').trim();
             assertEvalDataSourceAllowed(rpcName);
@@ -141,112 +150,6 @@ async function supabaseRpc(functionName, body = {}, requestOptions = {}) {
                 hedgeInScope: () => hedgeScope === getSupabaseReadIdentityScope() });
             return finishSupabaseRpc(response, rpcName, body, request, timeoutMs, inScope);
         }
-
-async function requestAuthorizedDatasetReadPage(table, query = '', limit = 500, offset = 0, options = {}) {
-            const config = getAuthorizedDatasetRead(table);
-            if (config.dataset === 'suspend_tag' && getCurrentVisibleViewId() === 'home') {
-                throw Object.assign(new Error('Suspend refresh deferred until the queue opens.'), {code:'DATASET_READ_RETAINED',retryOnViewChange:true});
-            }
-            const params = buildAuthorizedDatasetReadParams(table, query, limit, offset);
-            const identityScope = getSupabaseReadIdentityScope();
-            const permissionVersion = String(appAccessSnapshotState.snapshot?.dataPermissionVersion || '');
-            const cacheOwner = JSON.stringify([identityScope, permissionVersion]);
-            if (requestAuthorizedDatasetReadPage.cacheOwner !== cacheOwner) {
-                requestAuthorizedDatasetReadPage.cacheOwner = cacheOwner;
-                requestAuthorizedDatasetReadPage.cache = new Map();
-            }
-            const cache = requestAuthorizedDatasetReadPage.cache;
-            const cacheKey = JSON.stringify([config.dataset, params]);
-            const cached = cache.get(cacheKey);
-            const cacheable = ['soc', 'cav', 'reserves', 'suspend_tag', 'request_queue', 'active_request'].includes(config.dataset);
-            if (cached && ['soc', 'cav', 'reserves'].includes(config.dataset)) params.ifRevision = cached.revision;
-            const payload = await loadAuthorizedDatasetPayload(config, params, options);
-            if (identityScope !== getSupabaseReadIdentityScope() || permissionVersion !== String(appAccessSnapshotState.snapshot?.dataPermissionVersion || '')) throw staleSupabaseReadScopeError();
-            if (payload?.ok === true && payload.data?.retained === true) {
-                if (cached) return { ...structuredClone(cached), retained: true }; // Retention never means empty data.
-                const direct = await fetchDirectPostgrestReadPage(table, query + '&limit=' + params.limit + '&offset=' + params.offset, { ...options, count: true }).catch(() => null);
-                if (identityScope !== getSupabaseReadIdentityScope()) throw staleSupabaseReadScopeError(); if (direct && Number.isInteger(direct.total)) return { ...direct, offset: params.offset, limit: params.limit, hasMore: params.offset + direct.rows.length < direct.total };
-                throw Object.assign(new Error('Authorized dataset refresh retained the current snapshot.'), { code: 'DATASET_READ_RETAINED' });
-            }
-            if (payload?.ok === true && payload.data?.up_to_date === true && cached
-                && String(payload.data.revision) === cached.revision) return structuredClone(cached);
-            if (!payload || payload.ok !== true || !payload.data || !Array.isArray(payload.data.rows)
-                || !Number.isInteger(Number(payload.data.total)) || Number(payload.data.total) < 0
-                || Number(payload.data.offset) !== params.offset || Number(payload.data.limit) < 1 || Number(payload.data.limit) > 500) {
-                const error = new Error(String(payload?.error || payload?.message || `${config.dataset} returned an invalid page.`));
-                error.status = Number(payload?.status || 0);
-                error.code = String(payload?.code || '').trim().toUpperCase();
-                error.payload = payload;
-                throw error;
-            }
-            if (config.dataset === 'suspend_tag' && params.offset === 0 && payload.data.retained !== true) {
-                const hasSourceFreshness = Object.prototype.hasOwnProperty.call(payload.data, 'sourceFreshness');
-                const sourceFreshness = hasSourceFreshness && payload.data.sourceFreshness && typeof payload.data.sourceFreshness === 'object'
-                    ? payload.data.sourceFreshness : {};
-                suspendTagSourceFreshness = {
-                    scope: identityScope,
-                    permissionVersion,
-                    loaded: hasSourceFreshness,
-                    filename: String(firstNonEmptyValue(sourceFreshness.filename, sourceFreshness.FILENAME, '') || '').trim(),
-                    lastUpdated: String(firstNonEmptyValue(sourceFreshness.last_updated, sourceFreshness.lastUpdated, sourceFreshness.LAST_UPDATED, '') || '').trim()
-                };
-            }
-            rememberAuthorizedPageEvidence(payload.data, config, cache, cacheKey, cacheable, identityScope, permissionVersion);
-            return payload.data;
-        }
-
-async function loadAuthorizedDatasetPayload(config, params, options) {
-            let payload;
-            for (let attempt = 0; attempt < 2; attempt += 1) {
-                try {
-                    payload = await postAppFunctionJson(APP_API_FUNCTION_URL, {
-                        action: 'dataset_read', dataset: config.dataset, params
-                    }, {
-                        timeoutMs: Number(options.timeoutMs) || SUPABASE_READ_TIMEOUT_MS,
-                        signal: options.signal,
-                        label: `${config.dataset} data`
-                    });
-                    break;
-                } catch (error) {
-                    if (attempt === 0 && isInventoryRevisionAdoptionError(error) && !options.signal?.aborted) continue;
-                    throw error;
-                }
-            }
-    return payload;
-}
-
-function rememberAuthorizedPageEvidence(data, config, cache, cacheKey, cacheable, identityScope, permissionVersion) {
-            const inventoryRevision = String(data.inventoryRevision || data.rows.find(row => row?.loc_on_hand_revision || row?.LOC_ON_HAND_REVISION)?.loc_on_hand_revision || data.rows.find(row => row?.LOC_ON_HAND_REVISION)?.LOC_ON_HAND_REVISION || '');
-            if (inventoryRevision && acceptCardLocationOnHandSourceReceipt(identityScope, permissionVersion, inventoryRevision)) {
-                data.rows.forEach(row => stampCardLocationOnHandReceipt(row, identityScope, permissionVersion, inventoryRevision));
-            }
-            if (cacheable && (['suspend_tag', 'request_queue', 'active_request'].includes(config.dataset) || /^\d+$/.test(String(data.revision || '')))) {
-                cache.delete(cacheKey);
-                cache.set(cacheKey, structuredClone(data));
-                while (cache.size > 32) cache.delete(cache.keys().next().value);
-            }
-}
-
-function hasValidCommunicationFilters(table, query) {
-    if (!['ph_chat_conversations','ph_chat_participants','ph_chat_messages'].includes(table)) return true;
-    for (const [key, value] of new URLSearchParams(query)) {
-        if (!['id','conversation_id','username'].includes(key)) continue;
-        if (/^eq\.(?:null|undefined|\s*)$/i.test(value) || /^in\.\([\s,]*\)$/.test(value)) return false;
-        if (value.startsWith('in.(') && value.slice(4,-1).split(',').some(id => !id.trim() || /^(null|undefined)$/i.test(id.trim()))) return false;
-    }
-    return true;
-}
-
-async function chatApiGet(table, query = 'select=*', label = 'Chat', options = {}) {
-            const safeTable = normalizeAppTableName(table);
-            if (!hasValidCommunicationFilters(safeTable, query)) return [];
-            const readKey = `legacy:${safeTable}:${String(query || '').trim()}`;
-            return await withProductionLiveSyncSignal(options.signal || null, (signal) => runDedupeSupabaseRead(readKey, ({ signal: readSignal }) => runAppApiSupabaseWrite(safeTable, 'GET', null, query, {
-                timeoutMs: SUPABASE_READ_TIMEOUT_MS, label,
-                signal: readSignal
-            }), { signal }));
-        }
-
 
 function finishOwnerReplay(state, success, value, winner = null) {
     if (state.settled) return;
@@ -317,6 +220,7 @@ async function dispatchRpcAttemptWithRecovery(options) {
     }
 }
 
+/** @param {object} options Request, scope and replay policy. @returns {Promise<Response>} Scoped transport response. */
 async function dispatchRpcWithRecovery(options) {
     try {
         return await retryOperationalRpc(() => dispatchRpcAttemptWithRecovery(options), {
@@ -331,3 +235,115 @@ async function dispatchRpcWithRecovery(options) {
         throw error;
     }
 }
+
+/** @param {string} table Authorized table. @param {string} query Read filters. @param {number} limit Page size. @param {number} offset Starting row. @param {object} options Read options. @returns {Promise<object>} Confirmed dataset page. */
+async function requestAuthorizedDatasetReadPage(table, query = '', limit = 500, offset = 0, options = {}) {
+            const config = getAuthorizedDatasetRead(table);
+            if (config.dataset === 'suspend_tag' && getCurrentVisibleViewId() === 'home') {
+                throw Object.assign(new Error('Suspend refresh deferred until the queue opens.'), {code:'DATASET_READ_RETAINED',retryOnViewChange:true});
+            }
+            const params = buildAuthorizedDatasetReadParams(table, query, limit, offset);
+            const identityScope = getSupabaseReadIdentityScope();
+            const permissionVersion = String(appAccessSnapshotState.snapshot?.dataPermissionVersion || '');
+            const cacheOwner = JSON.stringify([identityScope, permissionVersion]);
+            if (requestAuthorizedDatasetReadPage.cacheOwner !== cacheOwner) {
+                requestAuthorizedDatasetReadPage.cacheOwner = cacheOwner;
+                requestAuthorizedDatasetReadPage.cache = new Map();
+            }
+            const cache = requestAuthorizedDatasetReadPage.cache;
+            const cacheKey = JSON.stringify([config.dataset, params]);
+            const cached = cache.get(cacheKey);
+            const cacheable = ['soc', 'cav', 'reserves', 'suspend_tag', 'request_queue', 'active_request'].includes(config.dataset);
+            if (cached && ['soc', 'cav', 'reserves'].includes(config.dataset)) params.ifRevision = cached.revision;
+            const payload = await loadAuthorizedDatasetPayload(config, params, options);
+            if (identityScope !== getSupabaseReadIdentityScope() || permissionVersion !== String(appAccessSnapshotState.snapshot?.dataPermissionVersion || '')) throw staleSupabaseReadScopeError();
+            if (payload?.ok === true && payload.data?.retained === true) {
+                if (cached) return { ...structuredClone(cached), retained: true }; // Retention never means empty data.
+                const direct = await fetchDirectPostgrestReadPage(table, query + '&limit=' + params.limit + '&offset=' + params.offset, { ...options, count: true }).catch(() => null);
+                if (identityScope !== getSupabaseReadIdentityScope()) throw staleSupabaseReadScopeError(); if (direct && Number.isInteger(direct.total)) return { ...direct, offset: params.offset, limit: params.limit, hasMore: params.offset + direct.rows.length < direct.total };
+                throw Object.assign(new Error('Authorized dataset refresh retained the current snapshot.'), { code: 'DATASET_READ_RETAINED' });
+            }
+            if (payload?.ok === true && payload.data?.up_to_date === true && cached
+                && String(payload.data.revision) === cached.revision) return structuredClone(cached);
+            if (!payload || payload.ok !== true || !payload.data || !Array.isArray(payload.data.rows)
+                || !Number.isInteger(Number(payload.data.total)) || Number(payload.data.total) < 0
+                || Number(payload.data.offset) !== params.offset || Number(payload.data.limit) < 1 || Number(payload.data.limit) > 500) {
+                const error = new Error(String(payload?.error || payload?.message || `${config.dataset} returned an invalid page.`));
+                error.status = Number(payload?.status || 0);
+                error.code = String(payload?.code || '').trim().toUpperCase();
+                error.payload = payload;
+                throw error;
+            }
+            recordSuspendSourceFreshness(config,params,payload,identityScope,permissionVersion);
+            rememberAuthorizedPageEvidence(payload.data, config, cache, cacheKey, cacheable, identityScope, permissionVersion);
+            return payload.data;
+        }
+
+function recordSuspendSourceFreshness(config,params,payload,identityScope,permissionVersion) {
+            if (config.dataset === 'suspend_tag' && params.offset === 0 && payload.data.retained !== true) {
+                const hasSourceFreshness = Object.prototype.hasOwnProperty.call(payload.data, 'sourceFreshness');
+                const sourceFreshness = hasSourceFreshness && payload.data.sourceFreshness && typeof payload.data.sourceFreshness === 'object'
+                    ? payload.data.sourceFreshness : {};
+                suspendTagSourceFreshness = {
+                    scope: identityScope,
+                    permissionVersion,
+                    loaded: hasSourceFreshness,
+                    filename: String(firstNonEmptyValue(sourceFreshness.filename, sourceFreshness.FILENAME, '') || '').trim(),
+                    lastUpdated: String(firstNonEmptyValue(sourceFreshness.last_updated, sourceFreshness.lastUpdated, sourceFreshness.LAST_UPDATED, '') || '').trim()
+                };
+            }
+}
+
+async function loadAuthorizedDatasetPayload(config, params, options) {
+            let payload;
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                try {
+                    payload = await postAppFunctionJson(APP_API_FUNCTION_URL, {
+                        action: 'dataset_read', dataset: config.dataset, params
+                    }, {
+                        timeoutMs: Number(options.timeoutMs) || SUPABASE_READ_TIMEOUT_MS,
+                        signal: options.signal,
+                        label: `${config.dataset} data`
+                    });
+                    break;
+                } catch (error) {
+                    if (attempt === 0 && isInventoryRevisionAdoptionError(error) && !options.signal?.aborted) continue;
+                    throw error;
+                }
+            }
+    return payload;
+}
+
+function rememberAuthorizedPageEvidence(data, config, cache, cacheKey, cacheable, identityScope, permissionVersion) {
+            const inventoryRevision = String(data.inventoryRevision || data.rows.find(row => row?.loc_on_hand_revision || row?.LOC_ON_HAND_REVISION)?.loc_on_hand_revision || data.rows.find(row => row?.LOC_ON_HAND_REVISION)?.LOC_ON_HAND_REVISION || '');
+            if (inventoryRevision && acceptCardLocationOnHandSourceReceipt(identityScope, permissionVersion, inventoryRevision)) {
+                data.rows.forEach(row => stampCardLocationOnHandReceipt(row, identityScope, permissionVersion, inventoryRevision));
+            }
+            if (cacheable && (['suspend_tag', 'request_queue', 'active_request'].includes(config.dataset) || /^\d+$/.test(String(data.revision || '')))) {
+                cache.delete(cacheKey);
+                cache.set(cacheKey, structuredClone(data));
+                while (cache.size > 32) cache.delete(cache.keys().next().value);
+            }
+}
+
+/** @param {string} table Chat table. @param {string} query Read filters. @returns {boolean} Whether the filters identify a valid conversation scope. */
+function hasValidCommunicationFilters(table, query) {
+    if (!['ph_chat_conversations','ph_chat_participants','ph_chat_messages'].includes(table)) return true;
+    for (const [key, value] of new URLSearchParams(query)) {
+        if (!['id','conversation_id','username'].includes(key)) continue;
+        if (/^eq\.(?:null|undefined|\s*)$/i.test(value) || /^in\.\([\s,]*\)$/.test(value)) return false;
+        if (value.startsWith('in.(') && value.slice(4,-1).split(',').some(id => !id.trim() || /^(null|undefined)$/i.test(id.trim()))) return false;
+    }
+    return true;
+}
+
+/** @param {string} table Chat table. @param {string} query Read filters. @param {string} label Request label. @param {object} options Read options. @returns {Promise<Array>} Authorized chat rows. */
+async function chatApiGet(table, query = 'select=*', label = 'Chat', options = {}) {
+            const safeTable = normalizeAppTableName(table);
+            if (!hasValidCommunicationFilters(safeTable, query)) return [];
+            const readKey = `legacy:${safeTable}:${String(query || '').trim()}`;
+            return await withProductionLiveSyncSignal(options.signal || null, (signal) => runDedupeSupabaseRead(readKey, ({ signal: readSignal }) => runAppApiSupabaseWrite(safeTable, 'GET', null, query, {
+                timeoutMs: SUPABASE_READ_TIMEOUT_MS, label,
+                signal: readSignal
+            }), { signal }));
+        }

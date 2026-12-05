@@ -96,8 +96,7 @@ function openBloomscapesAreaDockSubview(key) {
 function openBloomscapesAreaManagerView(key) {
     if (key === 'assigned-items') return openManagerTableManagement('assigned-items');
     if (key === 'tables') return openManagerTableManagement();
-    const tabs = {eval2:MANAGER_EVAL_REPORTS_2_VIEW, hr:MANAGER_HR_COMMAND_VIEW,
-        'production-schedule':MANAGER_PRODUCTION_SCHEDULE_VIEW, watchdog:MANAGER_RUNTIME_WATCHDOG_VIEW};
+    const tabs = {eval2:MANAGER_EVAL_REPORTS_2_VIEW, hr:MANAGER_HR_COMMAND_VIEW, watchdog:MANAGER_RUNTIME_WATCHDOG_VIEW, 'production-schedule':MANAGER_PRODUCTION_SCHEDULE_VIEW};
     switchView('managers', {managerSubView:true});
     if (getCurrentVisibleViewId() === 'managers') setHomeTab(tabs[key]);
     return false;
@@ -125,7 +124,10 @@ function mountBloomscapesAreaHubs(grid) {
 /** @returns {void} Refreshes the drawer for the current farm and permissions. */
 function syncBloomscapesDrawerAreaHubs() {
     const drawer = queryBloomscapesStaticBody('side-drawer','[data-drawer-business-areas]');
-    if (drawer) paintBloomscapesAreaHubs(drawer);
+    if (drawer) {
+        paintBloomscapesAreaHubs(drawer);
+        if (typeof checkStagingScheduleRouteGrants === 'function') checkStagingScheduleRouteGrants(() => paintBloomscapesAreaHubs(drawer));
+    }
     const shipping = queryBloomscapesStaticBody('side-drawer','#drawer-shipping-btn');
     if (shipping) shipping.hidden = !canShowBloomscapesHomeTile('shipping');
 }

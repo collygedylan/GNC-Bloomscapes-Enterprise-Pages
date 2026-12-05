@@ -5,11 +5,14 @@ function publishPhPullDockStatus(farm,identity,change = null) {
     if (farm === '10-PH') phPullDockStatusEvents.dispatchEvent(new CustomEvent('commit',{detail:{identity,change}}));
 }
 
-/** @param {string} action @param {object} input @returns {Promise<object>} The verified pull command receipt. */
-async function requestOrderPull(action, input = {}) {
+/** @param {string} action @param {object} input @param {boolean} includeSocTrips Include permitted SOC stops in the supervisor list. @returns {Promise<object>} The verified pull command receipt. */
+async function requestOrderPull(action, input = {}, includeSocTrips = false) {
     const {client,owner} = await requireBloomscapesSession();
     if (getBloomscapesFarm() !== '10-PH') throw new Error('Order Pulling is available at Park Hill.');
     const receipt = bloomscapesData(await client.rpc('gnc_order_pull',{p_action:action,p_input:{...input,warehouse:'10-PH'}}));
+    if (includeSocTrips && action === 'list' && receipt?.ok && document.documentElement.hasAttribute('data-agmetric-shadow')) {
+        receipt.soc_stops = await readPhSocShippingStops(client);
+    }
     await requireBloomscapesOwner(owner);
     const identityMatches = Object.entries(input).every(([key,value]) => receipt?.input?.[key] === value);
     if (getBloomscapesFarm() !== '10-PH' || !identityMatches || receipt?.ok !== true || receipt.warehouse !== '10-PH' || receipt.action !== action
@@ -17,6 +20,17 @@ async function requestOrderPull(action, input = {}) {
         throw new Error('The Order Pulling response did not match this request.');
     }
     return receipt;
+}
+
+async function readPhSocShippingStops(client) {
+    const rows = [];
+    for (let offset=0; offset<10000; offset+=500) {
+        const page = bloomscapesData(await client.from('ph_shipping_soc_stops').select('*')
+            .order('tripnumber').order('dock').order('stopnumber').order('locationcode').range(offset,offset+499));
+        rows.push(...page);
+        if (page.length<500) return rows;
+    }
+    throw new Error('Park Hill SOC routes exceed the display limit.');
 }
 
 /**
@@ -49,7 +63,8 @@ async function requestPhPullWork(rpc, input = {}) {
         }
     } else if (rpc === 'gnc_ph_pull_control_v1') {
         if (!matchesPhPullControlReceipt(receipt,input)) throw new Error('The load control receipt did not match this request.');
-    } else if (!matchesPhPullTeamReceipt(receipt.team,input)) {
+    } else if (!matchesPhPullTeamReceipt(receipt.team,input)
+        || receipt.assigned_loads !== undefined && !hasPhPullWorkSnapshot(receipt)) {
         throw new Error('The receipt did not match this buggy team.');
     }
     return receipt;
@@ -162,11 +177,18 @@ async function dispatchPhReadyTeams(plans, isCurrent, acceptSnapshot, dockRevisi
         if (!isCurrent()) break;
         try {
             requirePlannedPriority();
-            const current = team.team_id ? team : (await requestPhPullWork('assign_ph_puller_buggy_team_v1',{
+            const created = team.team_id ? null : await requestPhPullWork('assign_ph_puller_buggy_team_v1',{
                 p_unit:team.unit_number,p_primary:team.puller_primary,p_helper:team.puller_helper || null
-            })).team;
+            });
+            const current = created?.team || team;
             if (!isCurrent()) break;
             requirePlannedPriority();
+            const assigned = created?.assigned_loads?.find(row => row.team_id === current.team_id);
+            if (assigned) {
+                acceptSnapshot(created);
+                dispatched++;
+                continue;
+            }
             const receipt = await requestPhPullWork('gnc_ph_pull_work_v1',{
                 p_team:current.team_id,p_expected:current.updated_at,p_tags:load.rows.map(row => row.pull_tag_id)
             });

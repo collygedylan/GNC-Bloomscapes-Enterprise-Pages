@@ -1,3 +1,112 @@
+const homeScheduleCommands = new Map();
+let homeScheduleFlight = null;
+let homeScheduleOwner = '';
+
+/** @param {string} key Target identity. @returns {boolean} Whether it belongs to the schedule worker. */
+function isHomeScheduleTarget(key) {
+    return ERP_ON_DEMAND_SYNC_TARGETS.some(target => target.key === key);
+}
+
+/** @param {Function} renderTarget Existing checkbox renderer. @returns {string} Schedule group markup. */
+function renderHomeScheduleTargets(renderTarget) {
+    const title = 'On-Demand Schedules & Interco PO';
+    return `<section data-home-on-demand-targets aria-label="${title}"><h3>${title}</h3>${ERP_ON_DEMAND_SYNC_TARGETS.map(renderTarget).join('')}</section>`;
+}
+
+/** @param {object} target Target definition. @param {object} receipt Worker receipt.
+ * @returns {string} Message for an accepted command still waiting on a provider. */
+function homeScheduleWaitingLabel(target, receipt) {
+    if (receipt?.provider_state !== 'waiting_for_provider' && receipt?.status !== 'waiting_for_provider') return '';
+    return target.key === 'TX_PROD_SCHEDULE'
+        ? 'Waiting for provider · Drop the TX workbook in Pending Production Schedule.'
+        : 'Waiting for provider';
+}
+
+function syncHomeScheduleOwner() {
+    const owner = getSupabaseReadIdentityScope();
+    if (owner === homeScheduleOwner) return owner;
+    homeScheduleOwner = owner;
+    homeScheduleCommands.clear();
+    homeScheduleFlight = null;
+    return owner;
+}
+
+/** @returns {Array} On-demand receipts for the active account and farm. */
+function getHomeScheduleProgress() {
+    syncHomeScheduleOwner();
+    return [...homeScheduleCommands];
+}
+
+/** @returns {boolean} Whether an on-demand submission is in flight. */
+function isHomeScheduleSyncActive() {
+    syncHomeScheduleOwner();
+    return Boolean(homeScheduleFlight);
+}
+
+function assertHomeScheduleScope(owner, key) {
+    const module = key === 'INTERCO_PO_SYNC' ? 'interco-po' : 'prod-schedule';
+    if (owner !== getSupabaseReadIdentityScope() || !canRunManualInventoryImport() || !stagingScheduleRouteGrant(module)) {
+        throw new Error('Schedule sync access is required.');
+    }
+}
+
+async function dispatchHomeScheduleTarget(owner, key) {
+    assertHomeScheduleScope(owner, key);
+    const previous = homeScheduleCommands.get(key);
+    const pending = previous?.status === 'queued';
+    const commandId = pending ? previous.command_id : crypto.randomUUID();
+    const body = pending ? { operation:'status', commandId } : { operation:'start', targetKey:key, commandId };
+    const receipt = await postAppFunctionJson(APP_API_FUNCTION_URL, {action:'staging_schedule_dispatch', ...body},
+        {includeSession:false, cache:'no-store', timeoutMs:15000, label:'On-demand schedule sync'});
+    assertHomeScheduleScope(owner, key);
+    if (receipt?.targetKey !== key || typeof receipt.command_id !== 'string'
+        || !receipt.command_id || pending && receipt.command_id !== commandId) {
+        throw new Error('Schedule worker returned a mismatched command receipt.');
+    }
+    homeScheduleCommands.set(key, receipt);
+    if (receipt.status === 'failed') throw new Error(receipt.error || 'Schedule worker reported a failure.');
+    renderErpSyncProgressModal();
+}
+
+async function runHomeScheduleSelection(owner, keys) {
+    const schedule = keys.filter(isHomeScheduleTarget);
+    const operational = keys.filter(key => !isHomeScheduleTarget(key));
+    for (const key of schedule) assertHomeScheduleScope(owner, key);
+    openErpSyncProgressModal();
+    if (operational.length) await runSelectedErpSyncTargets(operational);
+    for (const key of schedule) await dispatchHomeScheduleTarget(owner, key);
+}
+
+/** @param {string[]} [keys] Explicit selection or saved checkbox state.
+ * @returns {Promise<unknown>} Result from the existing operational runner or schedule worker dispatch. */
+function runHomeSyncSelection(keys = getSelectedErpSyncKeys()) {
+    const owner = syncHomeScheduleOwner();
+    if (homeScheduleFlight) return homeScheduleFlight;
+    if (!keys.some(isHomeScheduleTarget)) return runSelectedErpSyncTargets(keys);
+    const flight = Promise.resolve().then(() => runHomeScheduleSelection(owner,keys));
+    const settled = flight.finally(() => {
+        if (homeScheduleFlight !== settled) return;
+        homeScheduleFlight = null;
+        renderErpSyncProgressModal();
+    });
+    homeScheduleFlight = settled;
+    return settled;
+}
+
+/** @returns {boolean} Cancels the default button action after dispatch. */
+function startHomeSyncSelection() {
+    void runHomeSyncSelection().catch(error => showToast('ERP sync',error.message,true));
+    return false;
+}
+
+/** @param {HTMLButtonElement} button Current Run Script button. @param {boolean} allowed Manual sync grant.
+ * @returns {void} Keeps the existing Home selection lifecycle and dispatch owner. */
+function syncHomeScheduleButtons(button,allowed) {
+    if (allowed || button.closest('#drawer-manual-sync')?.querySelector('#erp-sync-target-multiselect')) {
+        mountHomeSyncMultiselect(button,allowed);
+    }
+    button.onclick = nativeAuthSessionActive ? startHomeSyncSelection : runGoogleAppsScriptTrigger;
+}
 
 let homeSyncSelectionCleanup;
 
@@ -7,8 +116,8 @@ const HOME_SYNC_SELECTION_STYLE = `
 #drawer-manual-sync > button {height:36px!important;min-height:36px!important;box-sizing:border-box;padding:0 8px!important;font-size:10px!important;letter-spacing:0!important;border-radius:9px;white-space:nowrap}
 #drawer-manual-sync > button svg {width:16px!important;height:16px!important;flex:none}
 #drawer-manual-sync #erp-sync-target-multiselect {display:inline-flex;align-items:center;gap:4px;background:linear-gradient(#103220,#081c12);color:#ecfdf5;border:1px solid #448b65}
-#drawer-manual-sync #erp-sync-target-multiselect[hidden],#drawer-manual-sync #erp-sync-target-popover[hidden] {display:none!important}
-#drawer-manual-sync #erp-sync-target-popover {position:fixed;left:50%;transform:translateX(-50%);width:min(94%,460px);max-height:72dvh;overflow-y:auto;z-index:9500;box-sizing:border-box;padding:14px;border:1px solid #448b65;border-radius:16px;background:linear-gradient(145deg,#103220f5,#081c12fa);color:#ecfdf5;box-shadow:0 18px 50px #0008;text-align:left;font:12px/1.4 system-ui}
+#drawer-manual-sync #erp-sync-target-multiselect[hidden],#erp-sync-target-popover[hidden] {display:none!important}
+#erp-sync-target-popover {position:fixed;inset:auto;margin:0;left:50%;transform:translateX(-50%);width:min(94%,460px);max-height:72dvh;overflow-y:auto;z-index:9500;box-sizing:border-box;padding:14px;border:1px solid #448b65;border-radius:16px;background:linear-gradient(145deg,#103220f5,#081c12fa);color:#ecfdf5;box-shadow:0 18px 50px #0008;text-align:left;font:12px/1.4 system-ui}
 #erp-sync-target-popover h3 {font-size:13px;font-weight:800;margin:14px 0 6px;color:#a7f3d0}
 #erp-sync-target-popover h4 {font-size:11px;margin:10px 0 4px;color:#a7f3d0}
 #erp-sync-target-popover button {border:1px solid #448b65;border-radius:8px;padding:7px 9px;color:#ecfdf5;background:#174b30;font:inherit;cursor:pointer}
@@ -36,8 +145,9 @@ function homeSyncPresetMarkup() {
 
 function homeSyncTargetMarkup(target) {
     const run = target.defaultChecked ? '' : `<button type="button" data-run-target="${target.key}" aria-label="Run ${target.shortLabel}">⚡ Run</button>`;
+    const folder = target.pendingFolderId ? `<small data-pending-folder-id="${target.pendingFolderId}">TEST BUILD / ${target.folderPath}</small>` : '';
     return `<div class="home-sync-target-row"><label><input type="checkbox" value="${target.key}" data-table-name="${target.tableName}">
-        <span>${target.label}<b>${target.farm}</b><small data-pending-folder-id="${target.pendingFolderId}">TEST BUILD / ${target.folderPath}</small></span></label>${run}</div>`;
+        <span>${target.label}<b>${target.farm}</b>${folder}</span></label>${run}</div>`;
 }
 
 function homeSyncPopoverMarkup() {
@@ -47,6 +157,7 @@ function homeSyncPopoverMarkup() {
         ${groups.map(([key,title])=>`<section aria-label="${title}"><h4>${title}</h4>${ERP_CLOUD_SYNC_TARGETS.filter(target=>target.group===key).map(homeSyncTargetMarkup).join('')}</section>`).join('')}
         <h3>On-Demand &amp; Auxiliary TEST BUILD Folders (${ERP_CLOUD_SYNC_TARGETS.length - DEFAULT_CORE_SYNC_KEYS.length})</h3>
         ${ERP_CLOUD_SYNC_TARGETS.filter(target=>!target.defaultChecked).map(homeSyncTargetMarkup).join('')}
+        ${renderHomeScheduleTargets(homeSyncTargetMarkup)}
         <footer><button type="button" data-run-selected>⚡ Run Selected (13)</button><button type="button" data-close>Done</button></footer>`;
 }
 
@@ -57,26 +168,39 @@ function paintHomeSyncSelection(host) {
     host.dataset.erpSelection = signature;
     const core = keys.length===DEFAULT_CORE_SYNC_KEYS.length && DEFAULT_CORE_SYNC_KEYS.every(key=>keys.includes(key));
     host.querySelector('[data-home-sync-label]').textContent = `Tables (${core ? '13 Core' : keys.length+' Selected'}) ▾`;
-    for (const input of host.querySelectorAll('#erp-sync-target-popover input')) input.checked = keys.includes(input.value);
-    const run = host.querySelector('[data-run-selected]');
+    const popup = document.getElementById('erp-sync-target-popover');
+    for (const input of popup.querySelectorAll('input')) input.checked = keys.includes(input.value);
+    const run = popup.querySelector('[data-run-selected]');
     run.textContent = `⚡ Run Selected (${keys.length})`;
     run.disabled = !keys.length;
 }
 
 function closeHomeSyncSelection(host, restoreFocus = false) {
-    host.querySelector('#erp-sync-target-popover').hidden = true;
+    const popup = document.getElementById('erp-sync-target-popover');
+    if (popup.hasAttribute('popover')) {
+        popup.hidePopover();
+        popup.removeAttribute('popover');
+    }
+    popup.hidden = true;
+    if (popup.parentElement !== host) host.append(popup);
     const trigger = host.querySelector('#erp-sync-target-multiselect');
     trigger.setAttribute('aria-expanded','false');
     if (restoreFocus) trigger.focus();
 }
 
 function toggleHomeSyncSelection(host) {
-    const popup = host.querySelector('#erp-sync-target-popover');
+    const popup = document.getElementById('erp-sync-target-popover');
     if (!popup.hidden) return closeHomeSyncSelection(host);
     paintHomeSyncSelection(host);
     const trigger = host.querySelector('#erp-sync-target-multiselect');
+    const home = document.getElementById('view-home');
+    if (typeof popup.showPopover === 'function' && home && !home.hidden && !home.classList.contains('hidden')) {
+        popup.setAttribute('popover','manual');
+        home.append(popup);
+    }
     popup.style.top = Math.min(trigger.getBoundingClientRect().bottom+6,innerHeight*.2)+'px';
     popup.hidden = false;
+    if (popup.hasAttribute('popover')) popup.showPopover();
     trigger.setAttribute('aria-expanded','true');
     popup.querySelector('button').focus();
 }
@@ -98,7 +222,7 @@ async function dispatchHomeSyncSelection(host, button) {
         if (button.dataset.preset) return applyHomeSyncPreset(host,button.dataset.preset);
         if (button.hasAttribute('data-close')) return closeHomeSyncSelection(host,true);
         closeHomeSyncSelection(host);
-        await runSelectedErpSyncTargets(button.dataset.runTarget ? [button.dataset.runTarget] : undefined);
+        await runHomeSyncSelection(button.dataset.runTarget ? [button.dataset.runTarget] : undefined);
     } catch (error) {
         showToast('ERP sync',error.message,true);
         paintHomeSyncSelection(host);
@@ -126,14 +250,17 @@ function bindHomeSyncSelection(host, signal) {
     document.addEventListener('click',event=>{
         if (!popup.contains(event.target) && !trigger.contains(event.target)) closeHomeSyncSelection(host);
     },{signal});
-    host.addEventListener('keydown',event=>{
-        if (event.key==='Escape' && !popup.hidden) {
+    document.addEventListener('keydown',event=>{
+        if (event.key==='Escape' && !popup.hidden && (popup.contains(event.target) || event.target === trigger)) {
+            event.preventDefault();
             event.stopPropagation();
             closeHomeSyncSelection(host,true);
         }
     },{signal});
 }
 
+/** @param {HTMLButtonElement} button Current Run Script button. @param {boolean} allowed Manual sync permission.
+ * @returns {void} Mounts or synchronizes the Home target selector. */
 function mountHomeSyncMultiselect(button, allowed = canRunManualInventoryImport()) {
     const home = button.closest('#drawer-manual-sync');
     if (!home) return;
@@ -145,6 +272,7 @@ function mountHomeSyncMultiselect(button, allowed = canRunManualInventoryImport(
     }
     delete home.dataset.erpSelection;
     homeSyncSelectionCleanup?.abort();
+    document.getElementById('erp-sync-target-popover')?.remove();
     homeSyncSelectionCleanup = new AbortController();
     const style = document.createElement('style');
     style.textContent = HOME_SYNC_SELECTION_STYLE;

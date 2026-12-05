@@ -1,3 +1,7 @@
+
+/** @param {string} viewId Active primary view. @param {boolean} forceReset Reset view state.
+ * @param {boolean} forceRender Repaint the mounted view. @param {boolean} syncHeader Refresh header chrome.
+ * @returns {void} Renders the active view through its existing owner. */
 function renderViewContent(viewId, forceReset = false, forceRender = false, syncHeader = false) {
     mountBloomscapesDepartmentShortcuts(viewId);
     refreshModulePickersOnEntry(viewId);
@@ -52,9 +56,13 @@ function renderBloomscapesDispatchWorkspaces(viewId) {
 }
 
 
+/** @param {string} viewId Next primary view. @param {string} previous Prior primary view.
+ * @returns {HTMLElement|null} The visible mount. */
 function mountBloomscapesPrimaryView(viewId, previous) {
+    if (typeof ensureStagingScheduleMounts === 'function') ensureStagingScheduleMounts();
     const target = getViewElementById(viewId);
     if (!target) return null;
+    mountIntercoPoRoute(viewId, target);
     for (const id of getPrimaryViewIds()) {
         const node = getViewElementById(id);
         if (node) node.classList.toggle('hidden', id !== viewId);
@@ -67,6 +75,19 @@ function mountBloomscapesPrimaryView(viewId, previous) {
         observeBloomscapesPhotoView(target);
     }
     return target;
+}
+
+function mountIntercoPoRoute(viewId, host) {
+    if (viewId !== 'interco-po') return renderIntercoPoWorkspace(viewId);
+    const owner = getSupabaseReadIdentityScope();
+    const port = {
+        readScope: () => owner === getSupabaseReadIdentityScope() && stagingScheduleRouteGrant(viewId) ? owner : '',
+        postAppFunction: (body,options) => postAppFunctionJson(APP_API_FUNCTION_URL, body, {...options,timeoutMs:10000,label:'Intercompany PO'}),
+    };
+    return renderIntercoPoWorkspace(viewId,{host,port,escape:escapeHtml,
+        readFarm: farm => ensureBloomscapesWarmFarm(farm),
+        today: () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago'}).format(new Date()),
+    });
 }
 
 function releaseBloomscapesInactiveList(viewId) {
@@ -106,6 +127,7 @@ function observeBloomscapesPhotoView(root) {
     ensurePhotoTakenDateBadges(root);
 }
 
+/** @returns {void} Observes loaded photos for capture date badges. */
 function initializePhotoTakenDateBadgeObserver() {
     observeBloomscapesPhotoView(document.getElementById('view-'+(document.body?.dataset.currentView || 'home')));
     document.addEventListener('load',event=>{
@@ -116,6 +138,7 @@ function initializePhotoTakenDateBadgeObserver() {
 
 var bloomscapesPhotoViewObserver;
 
+/** @returns {void} Starts the viewport listeners for the active inventory filter rail. */
 function initializeMobileExcelFilterViewportSafety() {
     if (mobileExcelFilterViewportObserver) return;
     const isFilterInteractionTarget = (target = null) => !!(target && target.closest && target.closest('.excel-filter-panel, .task-top-control-shell, .drive-filter-shell, .av-filter-shell'));
@@ -153,16 +176,20 @@ function initializeMobileExcelFilterViewportSafety() {
         if (document.body && document.body.classList.contains('mobile-excel-filter-panel-open')) setTimeout(() => scheduleForEvent('click', event), 0);
         else scheduleForEvent('click', event);
     }, true);
-    if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', () => {
-            if (document.body && document.body.classList.contains('mobile-excel-filter-panel-open')) schedule('visual-resize');
-        }, { passive: true });
-        window.visualViewport.addEventListener('scroll', () => {
-            if (document.body && document.body.classList.contains('mobile-excel-filter-panel-open')) schedule('visual-scroll');
-        }, { passive: true });
-    }
+    bindMobileExcelVisualViewport(schedule);
 }
 
+function bindMobileExcelVisualViewport(schedule) {
+    if (!window.visualViewport) return;
+    window.visualViewport.addEventListener('resize', () => {
+        if (document.body && document.body.classList.contains('mobile-excel-filter-panel-open')) schedule('visual-resize');
+    }, { passive: true });
+    window.visualViewport.addEventListener('scroll', () => {
+        if (document.body && document.body.classList.contains('mobile-excel-filter-panel-open')) schedule('visual-scroll');
+    }, { passive: true });
+}
+
+/** @returns {string[]} All primary view mount ids in shell order. */
 function getPrimaryViewIds() {
-    return ['home', ...TRACKED_VIEW_IDS, 'detail'];
+    return ['home', ...TRACKED_VIEW_IDS, 'prod-schedule', 'interco-po', 'detail'];
 }

@@ -1,4 +1,118 @@
+/** @param {Function} array @returns {object} Account directory adapter. */
+function buildOperationalDirectorySideBinding(array) {
+    return {
+    stage: async () => {
+        const rows = array(await supabaseFetch('ph_app_users', 'GET', null, 'select=*&order=username.asc'), 'App user directory');
+        const sort = (values) => values.sort((a, b) => String(a.display || a.username || a).localeCompare(String(b.display || b.username || b), undefined, { sensitivity: 'base' }));
+        const evalLabels = new Map();
+        rows.forEach((row) => {
+            const username = normalizeEvalAssignableUser(row.username || row.USERNAME || '');
+            if (username) evalLabels.set(username, String(row.display_name || row.DISPLAY_NAME || formatAppUserDisplayName(username) || username));
+        });
+        return {
+            rows, chat: rows.map(normalizeChatUser).filter(Boolean),
+            generic: sort(rows.map(normalizeAssignableAppUserEntry).filter(Boolean)),
+            flyer: sort(rows.map(normalizeFlyerAssignableUserEntry).filter(Boolean)),
+            dock: sort(Array.from(new Set(rows.filter((row) => isDockAssignableRoleValue(row.role || row.ROLE)).map((row) => String(row.username || row.USERNAME || '').trim()).filter(Boolean)))),
+            evalUsers: sort(Array.from(new Set(rows.filter((row) => isEvalRoleValue(row.role || row.ROLE || '')).map((row) => normalizeEvalAssignableUser(row.username || row.USERNAME || '')).filter((name) => name && !EVAL_TASK_INACTIVE_USERS.has(name))))),
+            evalLabels,
+            email: rows.map(normalizeAppEmailRecipientUserEntry).filter(Boolean),
+            admin: rows.map(normalizeAdminRecipientUserEntry).filter(Boolean)
+        };
+    },
+    commit: (value) => {
+        departmentCalendarState.users = value.rows; chatUsers = value.chat;
+        dockAssignableUsers = value.dock; assignableAppUsers = value.generic; assignableAppUsersLoaded = true;
+        flyerAssignableUsers = value.flyer; evalAssignableUsers = value.evalUsers; evalAssignableUserLabels = value.evalLabels;
+        evalAssignableUsersDirectoryResolved = true; evalAssignableUsersLastAttemptAt = Date.now();
+        applyAppEmailRecipientUsersToRepGroups(value.email); appEmailRecipientUsersLoaded = true;
+        applyAdminRecipientUsersToRepGroups(value.admin); appAdminRecipientUsersLoaded = true;
+        applyEvalRecipientUsersToRepGroups(getEvalAssignableUserList());
+        // Select values, checkbox state and unsaved text are owned
+        // by their dialogs and are never reset by cache refresh.
+    }
+};
+}
 
+/** @param {Function} array @returns {object} Location Work adapter. */
+function buildLocationWorkSideBinding(array) {
+    return {
+    // The protected list/get API restricts non-Dylan users to
+    // their assignments. Only job creation is Dylan-only.
+    enabled: (ctx) => !!ctx.username,
+    scope: (ctx) => ctx.locationWorkJobId || '',
+    stage: async (ctx) => {
+        const rows = array((await locationWorkApi('list', { status: 'all' }, { timeoutMs: 20000 })).data, 'Location Work');
+        const index = rows.findIndex((row) => String(row.id || '') === ctx.locationWorkJobId);
+        if (index >= 0) {
+            const detail = (await locationWorkApi('get', { jobId: ctx.locationWorkJobId }, { timeoutMs: 20000 })).data;
+            if (!detail || String(detail.id || '') !== ctx.locationWorkJobId) throw new Error('Location Work detail returned an invalid response.');
+            rows[index] = detail;
+        }
+        return rows;
+    },
+    commit: (rows) => { locationWorkRows = rows; locationWorkLoaded = true; locationWorkError = ''; }
+};
+}
+
+/** @param {AbortSignal} [signal] @returns {Promise<object>} Account-scoped assignments. */
+function readVerifiedEvalWorkQueue(signal) {
+    const owner = getSupabaseReadIdentityScope();
+    return runDedupeSupabaseRead('eval-work:active-assignments', async read => {
+        const result = await evalWorkApi('list', {}, { timeoutMs: 20000, signal: read.signal });
+        if (!Array.isArray(result.data)) throw Error('Invalid Eval Work assignment list');
+        return {owner, rows: result.data, manager: result.manager === true};
+    }, {signal, retainOnGenerationChange: !signal, maxAttempts: 1});
+}
+
+/** @param {object} value @returns {void} Commits an authenticated assignment list. */
+function applyVerifiedEvalWorkQueue(value) {
+    if (!value || value.owner !== getSupabaseReadIdentityScope()) return;
+    evalWorkRows = value.rows;
+    evalWorkManager = value.manager || isEvalWorkManagerUser();
+    evalWorkLoaded = true;
+    evalWorkError = '';
+    if (isViewVisible('request') && activeReqTab === 'eval-work' && !activeEvalWorkDetailId) scheduleRequestRender(0, 0, true);
+}
+
+function retainEvalWorkDraftRows(error) {
+    evalWorkError = String(error?.message || 'Eval Work could not be loaded.').slice(0, 180);
+    if (evalWorkLoaded) return;
+    evalWorkRows = readEvalWorkOfflineDraftRows();
+    if (!evalWorkRows.length) return;
+    evalWorkLoaded = true;
+    evalWorkManager = isEvalWorkManagerUser();
+    evalWorkError = 'Offline draft recovery is active. Retry before submitting so current inventory can be revalidated.';
+}
+
+/** @param {boolean} [force] @returns {Promise<object[]>} Assignments for the current account. */
+async function loadEvalWorkAssignments(force = false) {
+    const foreground = document.documentElement.hasAttribute('data-agmetric-shadow')
+        && isViewVisible('request') && activeReqTab === 'eval-work';
+    if (!foreground && typeof shouldUseProductionLiveSyncSideLoad === 'function' && shouldUseProductionLiveSyncSideLoad()) {
+        await ensureProductionLiveSyncSideData('evalWork', force);
+        return evalWorkRows;
+    }
+    if (!currentUser || evalWorkLoading || (!force && (evalWorkLoaded || evalWorkError))) return evalWorkRows;
+    const owner = getSupabaseReadIdentityScope();
+    evalWorkLoading = true;
+    evalWorkError = '';
+    try {
+        applyVerifiedEvalWorkQueue(await readVerifiedEvalWorkQueue());
+        if (owner === getSupabaseReadIdentityScope()) subscribeEvalWorkRealtime();
+    } catch (error) {
+        if (owner === getSupabaseReadIdentityScope()) retainEvalWorkDraftRows(error);
+    } finally {
+        if (owner === getSupabaseReadIdentityScope()) {
+            evalWorkLoading = false;
+            syncRequestTabButtons();
+            if (isViewVisible('request') && activeReqTab === 'eval-work') scheduleRequestRender(0, 0, true);
+        }
+    }
+    return evalWorkRows;
+}
+
+/** @returns {object} Operational adapters for the current signed-in account. */
 function createProductionLiveSyncSideAdapters() {
     const api = window.AgMetricLiveSyncAdapters;
     const array = api.rows;
@@ -131,38 +245,7 @@ function buildProductionScheduleRevisionSideBindings(read, managerSourceScope, e
 
 function buildUsersSideBindings(array) {
     return {
-        'side:users': {
-            stage: async () => {
-                const rows = array(await supabaseFetch('ph_app_users', 'GET', null, 'select=*&order=username.asc'), 'App user directory');
-                const sort = (values) => values.sort((a, b) => String(a.display || a.username || a).localeCompare(String(b.display || b.username || b), undefined, { sensitivity: 'base' }));
-                const evalLabels = new Map();
-                rows.forEach((row) => {
-                    const username = normalizeEvalAssignableUser(row.username || row.USERNAME || '');
-                    if (username) evalLabels.set(username, String(row.display_name || row.DISPLAY_NAME || formatAppUserDisplayName(username) || username));
-                });
-                return {
-                    rows, chat: rows.map(normalizeChatUser).filter(Boolean),
-                    generic: sort(rows.map(normalizeAssignableAppUserEntry).filter(Boolean)),
-                    flyer: sort(rows.map(normalizeFlyerAssignableUserEntry).filter(Boolean)),
-                    dock: sort(Array.from(new Set(rows.filter((row) => isDockAssignableRoleValue(row.role || row.ROLE)).map((row) => String(row.username || row.USERNAME || '').trim()).filter(Boolean)))),
-                    evalUsers: sort(Array.from(new Set(rows.filter((row) => isEvalRoleValue(row.role || row.ROLE || '')).map((row) => normalizeEvalAssignableUser(row.username || row.USERNAME || '')).filter((name) => name && !EVAL_TASK_INACTIVE_USERS.has(name))))),
-                    evalLabels,
-                    email: rows.map(normalizeAppEmailRecipientUserEntry).filter(Boolean),
-                    admin: rows.map(normalizeAdminRecipientUserEntry).filter(Boolean)
-                };
-            },
-            commit: (value) => {
-                departmentCalendarState.users = value.rows; chatUsers = value.chat;
-                dockAssignableUsers = value.dock; assignableAppUsers = value.generic; assignableAppUsersLoaded = true;
-                flyerAssignableUsers = value.flyer; evalAssignableUsers = value.evalUsers; evalAssignableUserLabels = value.evalLabels;
-                evalAssignableUsersDirectoryResolved = true; evalAssignableUsersLastAttemptAt = Date.now();
-                applyAppEmailRecipientUsersToRepGroups(value.email); appEmailRecipientUsersLoaded = true;
-                applyAdminRecipientUsersToRepGroups(value.admin); appAdminRecipientUsersLoaded = true;
-                applyEvalRecipientUsersToRepGroups(getEvalAssignableUserList());
-                // Select values, checkbox state and unsaved text are owned
-                // by their dialogs and are never reset by cache refresh.
-            }
-        },
+        'side:users': buildOperationalDirectorySideBinding(array),
         'side:avOptionEval': {
             stage: async (ctx) => {
                 const query = `select=${AV_OPTION_EVAL_REQUEST_SELECT_FIELDS}&order=created_at.desc&limit=750`;
@@ -172,8 +255,8 @@ function buildUsersSideBindings(array) {
             commit: (rows) => { avOptionEvalRequests = rows; avOptionEvalRequestsLoaded = true; avOptionEvalRequestsError = ''; }
         },
         'side:evalWork': {
-            stage: async (ctx) => { const result = await evalWorkApi('list', {}, { timeoutMs: 20000, signal: ctx.signal }); return { rows: array(result.data, 'Eval Work'), manager: result.manager === true }; },
-            commit: (value) => { evalWorkRows = value.rows; evalWorkManager = value.manager || isEvalWorkManagerUser(); evalWorkLoaded = true; evalWorkError = ''; }
+            stage: (ctx) => readVerifiedEvalWorkQueue(ctx.signal),
+            commit: applyVerifiedEvalWorkQueue
         }
     };
 }
@@ -192,23 +275,7 @@ function buildBunchQueueSideBindings(array, read, stateReady) {
             stage: (ctx) => globalThis.BunchNote.stage(ctx),
             commit: (value) => { globalThis.BunchNote.commit(value); }
         },
-        'side:locationWork': {
-            // The protected list/get API restricts non-Dylan users to
-            // their assignments. Only job creation is Dylan-only.
-            enabled: (ctx) => !!ctx.username,
-            scope: (ctx) => ctx.locationWorkJobId || '',
-            stage: async (ctx) => {
-                const rows = array((await locationWorkApi('list', { status: 'all' }, { timeoutMs: 20000 })).data, 'Location Work');
-                const index = rows.findIndex((row) => String(row.id || '') === ctx.locationWorkJobId);
-                if (index >= 0) {
-                    const detail = (await locationWorkApi('get', { jobId: ctx.locationWorkJobId }, { timeoutMs: 20000 })).data;
-                    if (!detail || String(detail.id || '') !== ctx.locationWorkJobId) throw new Error('Location Work detail returned an invalid response.');
-                    rows[index] = detail;
-                }
-                return rows;
-            },
-            commit: (rows) => { locationWorkRows = rows; locationWorkLoaded = true; locationWorkError = ''; }
-        },
+        'side:locationWork': buildLocationWorkSideBinding(array),
         'side:shear': {
             stage: async (ctx) => {
                 const [rows, result] = await Promise.all([read(SHEAR_LIST_TABLE, `select=${SHEAR_LIST_SELECT_FIELDS}&status=eq.open&order=created_at.desc`, ctx), shearLocationWorkApi('list', { status: 'active' }, { timeoutMs: 20000, signal: ctx.signal })]);

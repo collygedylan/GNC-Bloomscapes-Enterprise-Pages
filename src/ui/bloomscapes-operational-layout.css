@@ -194,6 +194,26 @@ button.card-eval-owner[data-owner-item] { pointer-events: auto; cursor: pointer;
   display: none !important;
 }
 
+#view-managers:has(#manager-subview-rail [aria-current="true"][data-module-subview-value]:not([data-module-subview-value="dashboard"]))
+  #managers-content > .manager-module-grid {
+  display: none !important;
+}
+
+@media (min-width: 768px) {
+  html body #app-wrapper #view-wrapper > :not(#view-home) :is(
+    #sales-hub-grid, #production-hub-grid, #sales-inventory-hub-grid, #qc-hub-grid,
+    #office-hub-grid, #communication-hub-grid, #disease-pest-hub-grid,
+    .prod-schedule-drill-grid, .prod-planting-grid, [data-consolidation-options], .consolidation-stock,
+    .inventory-block-tiles, [data-shipping-list], [data-ph-rows],
+    .timecard-crew-strip, [data-comm-list], [data-borrowed-field-cards]
+  ) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  html body #app-wrapper #view-wrapper :is(.manager-module-grid, .table-management-directory, [data-studio-modules]:not([hidden])) {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
 [data-module-subview] { min-width: 0; }
 [data-module-subview-trigger], [data-module-subview-list] > button {
   box-sizing: border-box;

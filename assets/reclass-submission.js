@@ -282,7 +282,7 @@ function handleArgosReclassV3ProposalInput(input = null) {
     if (!proposal || !field) return false;
     if (['move_up', 'move_down'].includes(action)) {
         const splitIndex = Number(input.getAttribute('data-reclass-split-index'));
-        if (['quantity', 'destinationSeason', 'destinationLocation'].includes(field) && Number.isInteger(splitIndex) && proposal.splits && proposal.splits[splitIndex]) proposal.splits[splitIndex][field] = String(input.value ?? '');
+        if (['quantity', 'destinationSeason', 'destinationLocation', 'holdstopcode', 'holdstopreason', 'locationnote'].includes(field) && Number.isInteger(splitIndex) && proposal.splits && proposal.splits[splitIndex]) proposal.splits[splitIndex][field] = String(input.value ?? '');
         else return false;
         const entry = getArgosReclassRowEditorEntry(uid);
         card.querySelectorAll('[data-reclass-move-balance]').forEach((node) => {
@@ -375,4 +375,22 @@ function focusEvalWorkSetupAssignee(button) {
             globalThis.safeIgnoreProbeError?.('openEvalWorkSetupFromReclass');
         }
     }, 30);
+}
+function stagingDestinationEditorEnabled() {
+    return globalThis.GncBloomscapesEnvironment?.supabaseHostname === 'ozuligoikpyzgnmeccrw';
+}
+function renderStagingDestinationFields(split, attrs) {
+    if (!stagingDestinationEditorEnabled()) return '';
+    const field = name => attrs + ' data-reclass-v3-proposal-field="' + name + '"';
+    const options = [['','No change'],['H','Hold'],['S','Stop']].map(([value,label]) =>
+        '<option value="' + value + '" ' + ((split.holdstopcode || '') === value ? 'selected' : '') + '>' + label + '</option>').join('');
+    const hold = '<label class="argos-reclass-action-proposal"><span>Destination Hold / Stop</span>' +
+        '<select class="argos-reclass-row-input" ' + field('holdstopcode') + ' onchange="handleArgosReclassV3ProposalInput(this)">' + options + '</select></label>';
+    const reason = '<label class="argos-reclass-action-proposal"><span>Hold / Stop reason</span>' +
+        '<input class="argos-reclass-row-input" maxlength="1000" ' + field('holdstopreason') + ' value="' +
+        escapeHtml(split.holdstopreason || '') + '" oninput="handleArgosReclassV3ProposalInput(this)"></label>';
+    const note = '<label class="argos-reclass-action-proposal"><span>Destination location note</span>' +
+        '<textarea class="argos-reclass-row-input" maxlength="4000" ' + field('locationnote') +
+        ' oninput="handleArgosReclassV3ProposalInput(this)">' + escapeHtml(split.locationnote || '') + '</textarea></label>';
+    return hold + reason + note;
 }

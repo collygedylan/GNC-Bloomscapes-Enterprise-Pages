@@ -1,3 +1,20 @@
+/** @param {object} state Dispatch form. @param {string} action Requested edit. @param {HTMLElement} target Command control. @returns {Array} RPC and parameters. */
+function phWorkTeamCommand(state,action,target) {
+    const id = action === 'release' ? target.dataset.teamId : state.draft.id;
+    const existing = state.snapshot.teams.find(team => team.team_id === id);
+    const base = existing ? {p_team:id,p_expected:existing.updated_at} : {};
+    if (action === 'release') return ['release_ph_puller_buggy_team_v1',base];
+    if (!state.draft.unit || !state.draft.primary) throw new Error('Select a unit and primary puller.');
+    const rpc = existing ? 'update_or_swap_ph_puller_buggy_team_v1' : 'assign_ph_puller_buggy_team_v1';
+    return [rpc,{...base,p_unit:state.draft.unit,p_primary:state.draft.primary,p_helper:state.draft.helper || null}];
+}
+
+/** @param {object|null} team Selected team. @returns {object} Editable assignment fields. */
+function phWorkDraft(team) {
+    return {id:team?.team_id || '',unit:team?.unit_number || '',
+        primary:team?.puller_primary || '',helper:team?.puller_helper || ''};
+}
+
 function phSelectNativeSlot(state,visible) {
     const chosen = state.root.querySelector('[data-ph-dispatch-team]').value;
     const [plan] = phScheduledDispatchPlans(state.snapshot,visible,chosen || null,true);
@@ -56,6 +73,45 @@ function phSyncNativeSlotControls(state) {
         }
         control.disabled = Boolean(state.pending);
     }
+}
+
+function phSocTripMarkup(stops) {
+    const first = stops[0];
+    const known = stops.filter(stop=>stop.node_code && phRouteNode(stop.locationcode)?.x_m===stop.x_m
+        && phRouteNode(stop.locationcode)?.y_m===stop.y_m);
+    const mapped = new Set(known);
+    const ordered = phSortPullStops(known,first.dock);
+    const pending = stops.filter(stop=>!mapped.has(stop));
+    const stopMarkup = stop=>'<li data-soc-stop data-corridor="'+esc(phRouteNode(stop.locationcode).mainRoad || '')+'">'
+        +esc(stop.locationcode)+' · Stop '+esc(stop.stopnumber)+' · '+esc(stop.order_lines)+' lines</li>';
+    const trip = String(first.tripnumber || '').trim();
+    const label = (trip ? esc(trip)+' · ' : '')+'Dock '+esc(first.dock);
+    const group = JSON.stringify([trip,first.dock]);
+    return '<details data-soc-trip="'+esc(group)+'"><summary>'+label+' · '+stops.reduce((count,row)=>count+row.order_lines,0)+' order lines</summary><ol>'
+        +ordered.map(stopMarkup).join('')+'</ol>'+pending.map(stop=>'<p data-soc-location-pending>'+esc(stop.locationcode || 'Location missing')
+        +' · Stop '+esc(stop.stopnumber)+' · '+esc(stop.order_lines)+' lines · Location needs confirmation</p>').join('')+'</details>';
+}
+
+/** @param {HTMLElement} root Shipping view. @param {Array|null} rows Authorized SOC stops. @returns {void} */
+function paintPhSocRoutes(root,rows) {
+    let panel=root.querySelector('[data-ph-soc-routes]');
+    if (!Array.isArray(rows) || !rows.length) { panel?.remove(); return; }
+    if (panel?.sourceRows===rows) return;
+    if (!panel) {
+        panel=document.createElement('section');
+        panel.setAttribute('data-ph-soc-routes','');
+        root.querySelector('[data-shipping-header]').after(panel);
+    }
+    const groups=new Map();
+    for (const row of rows) {
+        const key=JSON.stringify([row.tripnumber,row.dock]);
+        if (!groups.has(key)) groups.set(key,[]);
+        groups.get(key).push(row);
+    }
+    const expanded = new Set([...panel.querySelectorAll('details[open]')].map(el=>el.dataset.socTrip));
+    panel.innerHTML='<h3>Open SOC trips ('+groups.size+')</h3>'+[...groups.values()].map(phSocTripMarkup).join('');
+    for (const el of panel.querySelectorAll('details')) el.open=expanded.has(el.dataset.socTrip);
+    panel.sourceRows=rows;
 }
 
 /**

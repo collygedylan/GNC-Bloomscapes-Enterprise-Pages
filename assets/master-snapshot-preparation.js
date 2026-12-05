@@ -11,8 +11,9 @@ function closeSnapshotCacheWorker(connection) {
 }
 
 function receiveSnapshotCacheWorkerMessage(connection,{id,result,ready}) {
-    if (ready === true) {
-        connection.accept(true);
+    if (typeof ready === 'boolean') {
+        if (ready) connection.accept(true);
+        else closeSnapshotCacheWorker(connection);
         return;
     }
     connection.pending.get(id)?.(result);
@@ -37,7 +38,10 @@ function getSnapshotCacheWorker() {
             };
         });
         worker.onmessage = event => receiveSnapshotCacheWorkerMessage(connection,event.data);
-        worker.onerror = () => closeSnapshotCacheWorker(connection);
+        worker.onerror = event => {
+            event.preventDefault();
+            closeSnapshotCacheWorker(connection);
+        };
         worker.onmessageerror = () => closeSnapshotCacheWorker(connection);
         snapshotCacheWorkerConnection = connection;
         return connection;
@@ -63,6 +67,7 @@ function sendSnapshotCacheWorkerOperation(connection,operation,key,value) {
     });
 }
 
+/** @param {string} key @returns {Promise<object|null>} Scoped IndexedDB snapshot. */
 async function readFarmSnapshotCache(key) {
     const connection = getSnapshotCacheWorker();
     if (connection && await connection.ready && connection.available) {
@@ -72,11 +77,12 @@ async function readFarmSnapshotCache(key) {
     return loadCacheValue(key);
 }
 
+/** @param {string} key @param {object} value @returns {Promise<boolean>} Durable write status. */
 async function writeFarmSnapshotCache(key,value) {
     const connection = getSnapshotCacheWorker();
     if (!connection || !await connection.ready || !connection.available) return saveCacheValue(key,value);
     const result = await sendSnapshotCacheWorkerOperation(connection,'write',key,value);
-    return result === 'unavailable' ? saveCacheValue(key,value) : result === true;
+    return result === undefined || result === 'unavailable' ? saveCacheValue(key,value) : result === true;
 }
 
 async function prepareProductionMasterSnapshot(sourceRows = [], options = {}) {

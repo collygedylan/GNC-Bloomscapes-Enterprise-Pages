@@ -17,6 +17,7 @@ function reclassCommandOverlay(overlay, entries) {
         const splits = Array.isArray(proposal.splits) ? proposal.splits : [];
         splits.forEach((split) => lines.push({ direction: proposal.action,
             destinationSeason: String(split.destinationSeason || '').trim().toUpperCase(), quantity: Number(split.quantity),
+            ...(split.destinationFields ? { destinationFields: split.destinationFields } : {}),
             ...(split.destinationLocation ? { destinationLocation: normalizeReclassDestinationLocation(split.destinationLocation) } : {}) }));
     });
     return { source: { uniqueId: uid, identity }, lines, sourceRow: entry.sourceRow };
@@ -31,7 +32,7 @@ function validateReclassMoveUpLots(moves) {
         const rawOpenStock = row.OPEN_STOCK ?? row.open_stock ?? row.S_LTS ?? row.s_lts ?? 0;
         const parsedOpenStock = Number(String(rawOpenStock ?? 0).trim().replace(/,/g, ''));
         const openStock = Number.isFinite(parsedOpenStock) ? Math.max(0, parsedOpenStock) : 0;
-        const moveUp = move.lines.filter((line) => line.direction === 'move_up').reduce((sum, line) => sum + line.quantity, 0);
+        const moveUp = move.lines.filter((line) => line.direction === 'move_up' && !line.destinationFields).reduce((sum, line) => sum + line.quantity, 0);
         if (!moveUp) return;
         const key = `${itemcode}|${lotcode}`;
         const current = moveUpLots.get(key) || { quantity: 0, openStock, lotcode };
@@ -67,6 +68,11 @@ function validateReclassMoveLineages(moves) {
     }
 }
 
+/**
+ * @param {object} payload Inquiry payload.
+ * @param {object|null} state Worksheet state.
+ * @returns {object|null} Source-bound stock command.
+ */
 function buildInventoryReclassMoveCommand(payload = {}, state = null) {
     const overlays = Array.isArray(payload.rowOverlays) ? payload.rowOverlays : [];
     const entries = Array.isArray(state && state.inquiryModel && state.inquiryModel.locationRows) ? state.inquiryModel.locationRows : [];
@@ -93,11 +99,20 @@ function buildInventoryReclassMoveCommand(payload = {}, state = null) {
     return { commandId, expectedRevision, moves, reclassExplanations: payload.reclassExplanations || {} };
 }
 
+/**
+ * @param {object} row Physical inventory row.
+ * @returns {string} Destination season key.
+ */
 function reclassStockSeason(row) {
     const lot = String(row && (row.LOTCODE ?? row.lotcode) || '').trim();
     return (lot.match(/\.([A-Z][0-9]?)$/i)?.[1] || String(row && (row.SEASON ?? row.season) || '')).trim().toUpperCase();
 }
 
+/**
+ * @param {object|null} state Worksheet state.
+ * @param {object|null} command Pending stock command.
+ * @returns {object|null} Projected worksheet and source IDs.
+ */
 function buildOptimisticInventoryReclassMoveModel(state = null, command = null) {
     const model = state && state.inquiryModel;
     if (!model || !Array.isArray(model.rows) || !command) return null;
@@ -161,13 +176,9 @@ function applyReclassWorksheetMove(context, move, moveIndex) {
 function applyReclassWorksheetTarget(context, source, moveIndex, line) {
     const { quantity, destinationSeason: season } = line;
     const location = line.destinationLocation || source.locationcode || source.LOCATIONCODE;
-    const { rows, command, stockDeltas, seasonOpenStocks, salesYear, currentYear, currentSeason, stockKey, currentTargetPools, physicalSeasonKeys, effective, lineageKey } = context;
+    const { rows, command, stockDeltas, seasonOpenStocks, salesYear, currentYear, currentSeason, stockKey, currentTargetPools, physicalSeasonKeys, effective } = context;
     const targetLot = reclassDestinationLot(source, season);
-    const targetKey = lineageKey({ ...source, locationcode: location }, targetLot);
-    const targetIndexes = [];
-    rows.forEach((row, index) => { if (lineageKey(row) === targetKey) targetIndexes.push(index); });
-    if (targetIndexes.length > 1) throw new Error('The destination inventory row is ambiguous. Refresh the worksheet before moving stock.');
-    const targetIndex = targetIndexes.length ? targetIndexes[0] : -1;
+    const targetIndex = findReclassWorksheetTarget(context, source, location, targetLot);
     const current = targetIndex >= 0 ? rows[targetIndex] : null;
     const targetOnHand = parseAppNumber(current && (current.PTRONHAND ?? current.ptronhand));
     const targetAvailable = parseAppNumber(current && (current.PTRAVAILABLE ?? current.ptravailable));
@@ -223,6 +234,138 @@ function refreshReclassWorksheetStock(context) {
     });
 }
 
+/**
+ * @param {object} row Physical inventory row.
+ * @returns {boolean} Whether the move depleted stock.
+ */
+function isDepletedReclassRow(row) {
+    return !!row && !!(row.__optimisticReclassMove || row.reclass_depleted === true || row.RECLASS_DEPLETED === true)
+        && parseAppNumber(row.PTRONHAND ?? row.ptronhand) === 0
+        && parseAppNumber(row.PTRAVAILABLE ?? row.ptravailable) === 0;
+}
+
+function readStagingDestinationFields(split) {
+    const fields = {};
+    const code = String(split.holdstopcode || '');
+    const reason = String(split.holdstopreason || '');
+    if (code || reason.trim()) {
+        if (!['H','S'].includes(code) || !reason.trim()) throw new Error('Choose Hold or Stop and enter its destination reason.');
+        fields.holdstopcode = code;
+        fields.holdstopreason = reason;
+    }
+    if (split.locationnote !== undefined) fields.locationnote = String(split.locationnote);
+    return fields;
+}
+
+function readReclassMoveSplit(split, rule, entry, originalOh, destinationEditor) {
+    const quantity = Number(String(split.quantity ?? '').trim());
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || !Number.isFinite(originalOh) || quantity > originalOh) {
+        throw new Error(rule.label + ' Qty must be a whole number from 1 through original OH.');
+    }
+    const destinationSeason = String(split.destinationSeason || '').trim().toUpperCase();
+    if (!RECLASS_ACTION_WORKFLOW_V2_SEASONS.includes(destinationSeason)) {
+        throw new Error(rule.label + ' requires a configured destination season for every split.');
+    }
+    if (destinationSeason === getArgosReclassRowCurrentSeason(entry)) {
+        throw new Error(rule.label + ' destination season must differ from the current season.');
+    }
+    const destination = { quantity, destinationSeason };
+    if (split.destinationLocation?.trim()) destination.destinationLocation = normalizeReclassDestinationLocation(split.destinationLocation);
+    if (destinationEditor) destination.destinationFields = readStagingDestinationFields(split);
+    return destination;
+}
+
+/** @param {object} proposal The active destination draft. @param {object} entry Exact source row.
+ *  @param {object} rule Move action. @param {boolean} allowHold Whether to reject a retired Hold flag.
+ *  @param {boolean} destinationEditor Whether to normalize the staging fields.
+ *  @returns {object} Canonical draft with separately validated destination splits. */
+function collectReclassDestinationDraft(proposal, entry, rule, allowHold, destinationEditor) {
+    const draft = cloneArgosReclassProposal(proposal);
+    const originalOh = Number(String(entry.values.ptronhand ?? '').trim().replace(/,/g, ''));
+    if (!draft.splits.length || draft.splits.length > 100) throw new Error(rule.label + ' requires between 1 and 100 destination rows.');
+    const splits = draft.splits.map(split => readReclassMoveSplit(split, rule, entry, originalOh, destinationEditor));
+    if (destinationEditor && getArgosReclassMoveBalance(entry).remaining < 0) throw new Error('Move quantity exceeds the source On Hand.');
+    if (allowHold && draft.applyHold) throw new Error('This saved move uses a retired Hold option. Remove and re-add the move, then select On Hold in the action grid.');
+    return { action: draft.action, splits, applyHold: false, holdReason: '' };
+}
+
+/**
+ * @param {object} rule Action label configuration.
+ * @param {string} normalized Action identifier.
+ * @param {object} proposal Editable action proposal.
+ * @param {string} uid Physical source identity.
+ * @param {object} entry Inquiry row.
+ * @param {object} values Current source values.
+ * @returns {string} Move field markup.
+ */
+function renderArgosReclassMoveProposal(rule, normalized, proposal, uid, entry, values) {
+    const originalOh = Number(String(values.ptronhand == null ? '' : values.ptronhand).replace(/,/g, ''));
+    const moveUpState = normalized === 'move_up' && !stagingDestinationEditorEnabled() ? getArgosReclassMoveUpLotState(entry) : null;
+    const inputMaximum = moveUpState ? moveUpState.rowMaximum : originalOh;
+    const currentSeason = getArgosReclassRowCurrentSeason(entry);
+    Object.assign(proposal, cloneArgosReclassProposal(proposal));
+    const label = normalized === 'move_up' ? 'Move Up' : 'Move Down';
+    const splitCursor = Math.min(argosInventoryTransactionState?.reclassSplitCursor?.[uid + ':' + normalized] || 0, proposal.splits.length - 1);
+    const splitRows = proposal.splits.map((split, index) => {
+        if (index !== splitCursor) return '';
+        const options = RECLASS_ACTION_WORKFLOW_V2_SEASONS.filter((season) => season !== currentSeason).map((season) => `<option value="${escapeHtml(season)}" ${String(split.destinationSeason || '').toUpperCase() === season ? 'selected' : ''}>${escapeHtml(season)}</option>`).join('');
+        const attrs = `data-reclass-v3-proposal-action="${normalized}" data-reclass-split-index="${index}"`;
+        return `<div class="argos-reclass-move-split"><label class="argos-reclass-action-proposal"><span>Qty</span><input class="argos-reclass-row-input" type="number" inputmode="numeric" min="1" step="1" max="${escapeHtml(String(Number.isFinite(inputMaximum) ? inputMaximum : ''))}" aria-label="${label} quantity ${index + 1}" value="${escapeHtml(String(split.quantity ?? ''))}" ${attrs} data-reclass-v3-proposal-field="quantity" oninput="return handleArgosReclassV3ProposalInput(this)"></label><label class="argos-reclass-action-proposal"><span>Destination Lot / Season</span><select class="argos-reclass-row-input argos-reclass-destination-native" aria-label="${label} destination ${index + 1}" ${attrs} data-reclass-v3-proposal-field="destinationSeason" onchange="return handleArgosReclassV3ProposalInput(this)"><option value="">Select Destination</option>${options}</select><button type="button" class="argos-reclass-destination-trigger" onclick="return toggleArgosReclassDestinationMenu(this)">${escapeHtml(String(split.destinationSeason || 'Select Destination'))} <span>▾</span></button><div class="argos-reclass-destination-menu" hidden></div></label><label class="argos-reclass-action-proposal"><span>Destination Location</span><input class="argos-reclass-row-input" type="text" maxlength="8" placeholder="Source location" value="${escapeHtml(split.destinationLocation || '')}" ${attrs} data-reclass-v3-proposal-field="destinationLocation" oninput="return handleArgosReclassV3ProposalInput(this)"></label>${renderStagingDestinationFields(split, attrs)}<button type="button" class="argos-reclass-action-btn" aria-label="Remove ${label} destination ${index + 1}" onclick="return changeArgosReclassMoveSplit(this,'${normalized}',${index})" ${proposal.splits.length === 1 ? 'disabled' : ''}>✕</button></div>`;
+    }).join('');
+    const holdHtml = proposal.applyHold
+            ? '<p class="argos-reclass-action-scope-notice" role="alert">This saved move uses a retired Hold option. Remove and re-add the move, then select On Hold in the action grid.</p>'
+            : '<p class="argos-reclass-action-scope-notice" role="note">Use On Hold or Off Hold in the action grid for hold changes.</p>';
+    return `<fieldset class="argos-reclass-move-editor" data-reclass-move-action="${normalized}"><legend>${escapeHtml(rule.label)}</legend><div class="argos-reclass-move-heading"><p data-reclass-move-balance title="Remaining quantity follows the source On Hand" data-over-limit="${getArgosReclassMoveBalance(entry).remaining < 0}" role="status">${escapeHtml(getArgosReclassMoveBalanceText(entry))}</p><button type="button" class="argos-reclass-action-btn" onclick="return changeArgosReclassMoveSplit(this,'${normalized}')" ${proposal.splits.length >= 100 ? 'disabled' : ''}>+ Add Split</button></div>${splitRows}${proposal.splits.length > 1 ? `<nav class="argos-reclass-split-pages" aria-label="Move split pages"><button type="button" onclick="return changeArgosReclassSplitPage(this,'${normalized}',${splitCursor - 1})" ${splitCursor === 0 ? 'disabled' : ''}>◂ Previous</button><span>Split ${splitCursor + 1} of ${proposal.splits.length}</span><button type="button" onclick="return changeArgosReclassSplitPage(this,'${normalized}',${splitCursor + 1})" ${splitCursor === proposal.splits.length - 1 ? 'disabled' : ''}>Next ▸</button></nav>` : ''}${proposal.applyHold ? holdHtml : ''}</fieldset>`;
+}
+
+function reclassPrimaryDestinationRank(row) {
+    const rawPriority = String(row.priority ?? row.PRIORITY ?? '').trim();
+    const priority = /^[0-9]+$/.test(rawPriority) ? BigInt(rawPriority) : 999999n;
+    const onHand = parseAppNumber(row.ptronhand ?? row.PTRONHAND) ?? 0;
+    const uid = String(row.unique_id ?? row.UNIQUE_ID ?? '');
+    return { priority, onHand, uid };
+}
+
+function compareReclassPrimaryDestinations(left, right) {
+    if (left.priority !== right.priority) return left.priority < right.priority ? -1 : 1;
+    if (left.onHand !== right.onHand) return right.onHand - left.onHand;
+    if (left.uid === right.uid) return 0;
+    return left.uid < right.uid ? -1 : 1;
+}
+
+function reclassDestinationWithinReceiptScope(row, source, location) {
+    const field = (value, name) => String(value[name] ?? value[name.toUpperCase()] ?? '');
+    const warehouse = value => field(value, 'warehouse_id') || field(value, 'warehouseid') || field(value, 'warehousei');
+    if (warehouse(row) !== warehouse(source) || field(row, 'contsize') !== field(source, 'contsize')) return false;
+    if (location !== field(source, 'locationcode')) return true;
+    return ['source', 'desigitem', 'desigcust', 'desigloc'].every(name => field(row, name) === field(source, name));
+}
+
+/**
+ * @param {object} context Worksheet rows and match key.
+ * @param {object} source Exact source row.
+ * @param {string} location Destination location.
+ * @param {string} targetLot Destination lot.
+ * @returns {number} Candidate row index, or -1 for a new row.
+ */
+function findReclassWorksheetTarget(context, source, location, targetLot) {
+    const { rows, lineageKey } = context;
+    const targetKey = lineageKey({ ...source, locationcode: location }, targetLot);
+    const indexes = rows.flatMap((row, index) => lineageKey(row) === targetKey ? [index] : []);
+    const isAgMetric = typeof document !== 'undefined' && document.documentElement?.hasAttribute('data-agmetric-shadow');
+    if (!isAgMetric) {
+        if (indexes.length > 1) throw new Error('The destination inventory row is ambiguous. Refresh the worksheet before moving stock.');
+        return indexes[0] ?? -1;
+    }
+    const candidates = indexes.filter(index => reclassDestinationWithinReceiptScope(rows[index], source, location));
+    return candidates.map(index => ({ index, ...reclassPrimaryDestinationRank(rows[index]) }))
+        .sort(compareReclassPrimaryDestinations)[0]?.index ?? -1;
+}
+
+/**
+ * @param {object[]} rows Projected worksheet rows.
+ * @returns {void}
+ */
 function refreshReclassWorksheetLocations(rows) {
     const locationRows = new Map();
     rows.forEach(row => {
@@ -239,6 +382,10 @@ function refreshReclassWorksheetLocations(rows) {
     });
 }
 
+/**
+ * @param {object} row Projected worksheet row.
+ * @returns {void}
+ */
 function projectReclassRowOpenStock(row) {
     if (!row.__optimisticReclassMove) return;
     const onHand = parseAppNumber(row.PTRONHAND ?? row.ptronhand);
@@ -246,30 +393,4 @@ function projectReclassRowOpenStock(row) {
     const reserves = parseAppNumber(row.RESERVED_QTY ?? row.reserved_qty) ?? 0;
     if (onHand == null) return;
     row.OPEN_STOCK = row.open_stock = String(Math.max(0, onHand - review - reserves));
-}
-
-function isDepletedReclassRow(row) {
-    return !!row && !!(row.__optimisticReclassMove || row.reclass_depleted === true || row.RECLASS_DEPLETED === true)
-        && parseAppNumber(row.PTRONHAND ?? row.ptronhand) === 0
-        && parseAppNumber(row.PTRAVAILABLE ?? row.ptravailable) === 0;
-}
-
-function renderArgosReclassMoveProposal(rule, normalized, proposal, uid, entry, values) {
-    const originalOh = Number(String(values.ptronhand == null ? '' : values.ptronhand).replace(/,/g, ''));
-    const moveUpState = normalized === 'move_up' ? getArgosReclassMoveUpLotState(entry) : null;
-    const inputMaximum = moveUpState ? moveUpState.rowMaximum : originalOh;
-    const currentSeason = getArgosReclassRowCurrentSeason(entry);
-    Object.assign(proposal, cloneArgosReclassProposal(proposal));
-    const label = normalized === 'move_up' ? 'Move Up' : 'Move Down';
-    const splitCursor = Math.min(argosInventoryTransactionState?.reclassSplitCursor?.[uid + ':' + normalized] || 0, proposal.splits.length - 1);
-    const splitRows = proposal.splits.map((split, index) => {
-        if (index !== splitCursor) return '';
-        const options = RECLASS_ACTION_WORKFLOW_V2_SEASONS.filter((season) => season !== currentSeason).map((season) => `<option value="${escapeHtml(season)}" ${String(split.destinationSeason || '').toUpperCase() === season ? 'selected' : ''}>${escapeHtml(season)}</option>`).join('');
-        const attrs = `data-reclass-v3-proposal-action="${normalized}" data-reclass-split-index="${index}"`;
-        return `<div class="argos-reclass-move-split"><label class="argos-reclass-action-proposal"><span>Qty</span><input class="argos-reclass-row-input" type="number" inputmode="numeric" min="1" step="1" max="${escapeHtml(String(Number.isFinite(inputMaximum) ? inputMaximum : ''))}" aria-label="${label} quantity ${index + 1}" value="${escapeHtml(String(split.quantity ?? ''))}" ${attrs} data-reclass-v3-proposal-field="quantity" oninput="return handleArgosReclassV3ProposalInput(this)"></label><label class="argos-reclass-action-proposal"><span>Destination Lot / Season</span><select class="argos-reclass-row-input argos-reclass-destination-native" aria-label="${label} destination ${index + 1}" ${attrs} data-reclass-v3-proposal-field="destinationSeason" onchange="return handleArgosReclassV3ProposalInput(this)"><option value="">Select Destination</option>${options}</select><button type="button" class="argos-reclass-destination-trigger" onclick="return toggleArgosReclassDestinationMenu(this)">${escapeHtml(String(split.destinationSeason || 'Select Destination'))} <span>▾</span></button><div class="argos-reclass-destination-menu" hidden></div></label><label class="argos-reclass-action-proposal"><span>Destination Location</span><input class="argos-reclass-row-input" type="text" maxlength="8" placeholder="Source location" value="${escapeHtml(split.destinationLocation || '')}" ${attrs} data-reclass-v3-proposal-field="destinationLocation" oninput="return handleArgosReclassV3ProposalInput(this)"></label><button type="button" class="argos-reclass-action-btn" aria-label="Remove ${label} destination ${index + 1}" onclick="return changeArgosReclassMoveSplit(this,'${normalized}',${index})" ${proposal.splits.length === 1 ? 'disabled' : ''}>✕</button></div>`;
-    }).join('');
-    const holdHtml = proposal.applyHold
-            ? '<p class="argos-reclass-action-scope-notice" role="alert">This saved move uses a retired Hold option. Remove and re-add the move, then select On Hold in the action grid.</p>'
-            : '<p class="argos-reclass-action-scope-notice" role="note">Use On Hold or Off Hold in the action grid for hold changes.</p>';
-    return `<fieldset class="argos-reclass-move-editor" data-reclass-move-action="${normalized}"><legend>${escapeHtml(rule.label)}</legend><div class="argos-reclass-move-heading"><p data-reclass-move-balance title="Open Stock (Max Move Up) is enforced separately from On Hand" data-over-limit="${getArgosReclassMoveBalance(entry).remaining < 0}" role="status">${escapeHtml(getArgosReclassMoveBalanceText(entry))}</p><button type="button" class="argos-reclass-action-btn" onclick="return changeArgosReclassMoveSplit(this,'${normalized}')" ${proposal.splits.length >= 100 ? 'disabled' : ''}>+ Add Split</button></div>${splitRows}${proposal.splits.length > 1 ? `<nav class="argos-reclass-split-pages" aria-label="Move split pages"><button type="button" onclick="return changeArgosReclassSplitPage(this,'${normalized}',${splitCursor - 1})" ${splitCursor === 0 ? 'disabled' : ''}>◂ Previous</button><span>Split ${splitCursor + 1} of ${proposal.splits.length}</span><button type="button" onclick="return changeArgosReclassSplitPage(this,'${normalized}',${splitCursor + 1})" ${splitCursor === proposal.splits.length - 1 ? 'disabled' : ''}>Next ▸</button></nav>` : ''}${proposal.applyHold ? holdHtml : ''}</fieldset>`;
 }

@@ -1,3 +1,98 @@
+const scheduleGrantProbeId = '00000000-0000-0000-0000-000000000000';
+let scheduleGrantState;
+
+const scheduleShellRoutes = Object.freeze([
+    ['prod-schedule', 'view_prod_schedule', 'Production Schedule'],
+    ['interco-po', 'view_intercompany_po', 'Intercompany PO']
+]);
+
+/** @param {string} type Matrix subject type. @param {string} key Matrix subject identity.
+ * @returns {string} Fixed access level for the isolated schedule modules. */
+function scheduleModuleLevel(type, key) {
+    return type === 'USER' && key === 'dylan_collyge' ? 'FULL_EDIT' : 'HIDDEN';
+}
+
+/** @param {object} profile Bound native actor. @param {string} username Current account.
+ * @param {boolean} preview Whether View As is active. @param {string} flag Module column.
+ * @param {boolean} [confirmed] A verified response from the staging module gate.
+ * @returns {boolean} Whether the effective identity can enter the staging shell. */
+function canOpenStagingSchedule(profile, username, preview, flag, confirmed = false) {
+    return isStagingScheduleOwner(profile,username,preview)
+        && (profile[flag] ?? (confirmed ? 'Y' : 'N')) === 'Y';
+}
+
+/** @param {string} view Primary route. @returns {boolean|null} Explicit schedule route decision. */
+function stagingScheduleRouteGrant(view) {
+    const route = scheduleShellRoutes.find(([id]) => id === view);
+    if (!route) return null;
+    const profile = boundStagingScheduleProfile();
+    const preview = Boolean(borrowedHelpPreview());
+    const confirmed = scheduleGrantState?.views.get(view) === true && scheduleGrantState.owner === getSupabaseReadIdentityScope();
+    return canOpenStagingSchedule(profile,currentUser,preview,route[1],confirmed);
+}
+
+/** @param {string} view Primary route. @returns {string|undefined} Registered title. */
+function stagingScheduleRouteTitle(view) {
+    return scheduleShellRoutes.find(([id]) => id === view)?.[2];
+}
+
+function isStagingScheduleOwner(profile,username,preview) {
+    return !preview && profile?.username === username && profile?.role === 'super-admin'
+        && !profile.disabled_at && !profile.must_change_password && scheduleModuleLevel('USER',username) === 'FULL_EDIT';
+}
+
+function boundStagingScheduleProfile() {
+    return nativeAuthSessionActive && nativeAuthProfile?.id === nativeAuthSessionUserId ? nativeAuthProfile : null;
+}
+
+async function confirmScheduleRoute(state,port,view) {
+    const warehouseId = Number.parseInt(getBloomscapesFarm(),10);
+    try {
+        const page = view === 'prod-schedule'
+            ? await createProdScheduleApi(port).readSchedule(warehouseId,{schedLineId:scheduleGrantProbeId})
+            : await createIntercoPoApi(port).readOrders({po_id:scheduleGrantProbeId});
+        if (page.source === 'network' && port.readScope()) state.views.set(view,true);
+    } catch (error) {
+        if ((error.status === 401 || error.status === 403) && port.readScope()) state.views.set(view,false);
+        else if (port.readScope()) state.retryAt = Date.now()+15000;
+    }
+}
+
+/** @param {Function} paint Drawer refresh that reads the verified grants. @returns {void} Checks each staging gate once per active scope. */
+function checkStagingScheduleRouteGrants(paint) {
+    const profile = boundStagingScheduleProfile();
+    if (!isStagingScheduleOwner(profile,currentUser,Boolean(borrowedHelpPreview()))) return;
+    const owner = getSupabaseReadIdentityScope();
+    if (scheduleGrantState?.owner !== owner) scheduleGrantState = {owner,views:new Map(),retryAt:0};
+    const state = scheduleGrantState;
+    if (state.flight || Date.now() < state.retryAt) return;
+    const routes = scheduleShellRoutes.filter(([view,flag])=>profile[flag] == null && !state.views.has(view));
+    if (!routes.length) return;
+    const port = {
+        readScope: () => owner === getSupabaseReadIdentityScope() && !borrowedHelpPreview() ? owner : '',
+        postAppFunction: (body,options)=>postAppFunctionJson(APP_API_FUNCTION_URL,body,{...options,timeoutMs:10000,label:'Schedule access'})
+    };
+    state.flight = Promise.all(routes.map(([view])=>confirmScheduleRoute(state,port,view))).finally(()=>{
+        state.flight = null;
+        if (port.readScope()) paint();
+    });
+}
+
+/** @returns {void} Registers the isolated empty sections alongside the primary app views. */
+function ensureStagingScheduleMounts() {
+    const wrapper = document.getElementById('view-wrapper');
+    if (!wrapper) return;
+    for (const [route,,label] of scheduleShellRoutes) {
+        const id = 'view-'+route;
+        if (document.getElementById(id)) continue;
+        const mount = document.createElement('section');
+        mount.id = id;
+        mount.className = 'hidden';
+        mount.setAttribute('aria-label',label);
+        wrapper.append(mount);
+    }
+}
+
 const BLOOMSCAPES_SHELL_ROUTE_ALIASES = Object.freeze({__proto__:null, office:'moves', 'inventory-office':'moves', qc:'request'});
 
 const BLOOMSCAPES_FIELD_ENTRY_ROLES = Object.freeze({__proto__:null,manager:true,supervisor:true,foreman:true,crew:true});
@@ -6,7 +101,7 @@ const BLOOMSCAPES_HOME_MODULES = Object.freeze([
     {view:'av', label:'AV', icon:'ph-notebook', action:"switchView('av')"},
     {view:'studio', label:'Field Work Studio', icon:'ph-plant', action:'openBloomscapesFieldWorkStudio()'},
     {view:'field-work-consolidation', label:'Consolidate Inventory', icon:'ph-arrows-in-cardinal', action:"switchView('field-work-consolidation')"},
-    {view:'production-schedule', label:'Production Schedule', icon:'ph-calendar-check', action:"openBloomscapesAreaManagerView('production-schedule')"},
+    {view:'production-schedule', label:'Production Schedule', icon:'ph-calendar-check', action:"switchView('prod-schedule')"},
     {view:'disease-pest', label:'QC', icon:'ph-shield-check', action:"switchView('disease-pest')"},
     {view:'inventory-office', label:'Inventory Office', icon:'ph-buildings', action:'openInventoryOfficeView()'},
     {view:'shipping', label:'Shipping', icon:'ph-truck-trailer', action:"switchView('shipping')"},
@@ -21,7 +116,8 @@ const BLOOMSCAPES_HOME_MODULES = Object.freeze([
     {view:'messages', label:'Messages', icon:'ph-chat-circle-text', action:'openBloomscapesMessages()'},
     {view:'walkie', label:'Push to Talk', icon:'ph-microphone', action:"openBloomscapesComm('voice')"},
     {view:'request', label:'Que', icon:'ph-list-checks', action:"switchView('request')"},
-    {view:'reports', label:'Reports', icon:'ph-chart-bar', action:'openBloomscapesHomeReports()'}
+    {view:'reports', label:'Reports', icon:'ph-chart-bar', action:'openBloomscapesHomeReports()'},
+    {view:'grower-inspections', label:'Production', icon:'ph-plant', action:"switchView('grower-inspections')"}
 ]);
 
 /** @returns {unknown} Opens the active Reports destination. */
@@ -32,11 +128,12 @@ function openBloomscapesHomeReports() {
 
 /** @returns {void} Mounts the shared selector and reconciles available farms. */
 function mountBloomscapesFarmSelector() {
+    if (typeof refreshHomeAfterFarmReady === 'function') window.addEventListener('bloomscapes-farm-ready',refreshHomeAfterFarmReady);
     void ensureBloomscapesFarmAccess().then(() => {
         syncBloomscapesFarmSelector();
-        void resumeRequestPhotoGalleryDeepLink();
+        return resumeRequestPhotoGalleryDeepLink();
     }).catch(error=>
-        globalThis.reportHandledRuntimeIssue?.('farm_access',error.code || 'FARM_ACCESS_UNAVAILABLE'));
+        globalThis.reportHandledRuntimeIssue?.('farm_access',error?.code || 'FARM_ACCESS_UNAVAILABLE'));
     const mounted = document.getElementById('bloomscapes-farm-selector');
     if (mounted) { mounted.value = getBloomscapesFarm(); return; }
     const header = document.getElementById('global-header-search-row');
@@ -69,7 +166,9 @@ function changeBloomscapesFarmSelection(select) {
     const token = state.selectionToken;
     const current = () => isBloomscapesWarehouseSwitchCurrent(state,token);
     void selection.then(result => {
-        if (result && current()) refreshBloomscapesFarmPanel();
+        if (!result || !current()) return;
+        if (getCurrentVisibleViewId() === 'grower-inspections') switchView('home');
+        refreshBloomscapesFarmPanel();
     }).catch(error => {
         if (current()) showToast('Farm selection',error.message,true);
     }).finally(() => {
@@ -77,7 +176,14 @@ function changeBloomscapesFarmSelection(select) {
     });
 }
 
+function refreshHomeAfterFarmReady() {
+    if (getCurrentVisibleViewId() === 'home') {
+        syncBloomscapesHomeTileVisibility(document.getElementById('home-dashboard-grid'));
+    }
+}
+
 function refreshBloomscapesFarmPanel() {
+    refreshHomeAfterFarmReady();
     const container = document.getElementById('managers-content');
     const panel = container?.querySelector('[data-bloomscapes-workflow]');
     if (!panel || document.getElementById('view-managers')?.classList.contains('hidden')) return;

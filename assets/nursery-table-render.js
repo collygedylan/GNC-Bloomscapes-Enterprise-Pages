@@ -96,6 +96,9 @@ function observeNurseryTableContinuation(context) {
 }
 
 function nurseryTable_tableProjection(context, view, data) {
+    if (context.state.view==='president-command-center' && context.state.mode==='PENDING_REVIEW' && context.options.request?.requiresApprovalReceipt) {
+        return nurseryPendingReviewTable(context);
+    }
     let rows, headers, render;
     if (view.relation) return nurseryReferenceTable(context,view.relation);
     if (context.state.view==='approved-execution-plan') {
@@ -170,7 +173,7 @@ function nurseryTable_patchCardNodes(scroll, template, key, previous) {
 
 function nurseryReferenceTable(context,relation) {
     const headers=context.model.FIELDS[relation],rows=context.state.refs[relation] || [];
-    const cell=context.options.request?.publishedReferences
+    const cell=context.options.request?.publishedReferences && !context.options.request.canEditReferences
         ? (row,field)=>context.escape(row[field]??'') : (row,field)=>context.input(relation,row,field);
     return {rows,headers,render:row=>headers.map(field=>cell(row,field))};
 }
@@ -182,7 +185,23 @@ function nurseryTable_executionCells(context, p, i) {
 
 function nurseryTable_filterControls(context, data, headers, isPlan) {
     if (!isPlan) return `<label>Filter column <select data-nursery-filter="column"><option value="">All columns</option>${headers.map(field=>`<option ${context.state.column===field?'selected':''}>${field}</option>`).join('')}</select></label><label>Contains <input data-nursery-filter="columnValue" value="${context.escape(context.state.columnValue)}"></label>`;
-    return `<label>Active Season <input data-nursery-filter="season" value="${context.escape(context.state.season)}"></label><label>Active Sales Year <input type="number" data-nursery-filter="year" value="${context.escape(context.state.year)}"></label>${context.state.view==='bunch-notes-simulator'?`<label>BLOCKALPHA <select data-nursery-block="alpha">${'ABCDEFGHIJKL'.split('').map(a=>`<option ${context.state.location.startsWith(a+'.')?'selected':''}>${a}</option>`).join('')}</select></label><label>BLOCKNUMBER <input type="number" min="1" max="99" data-nursery-block="number" value="${Number(context.state.location.split('.')[1])||10}"></label>`:''}<label>Filter Location Code <select data-nursery-filter="location"><option ${context.state.location==='ALL_LOCATIONS'?'selected':''}>ALL_LOCATIONS</option>${[...data.locations.keys()].map(loc=>`<option ${context.state.location===loc?'selected':''}>${loc}</option>`).join('')}</select></label><label>View Filter <select data-nursery-filter="mode">${['ALL_MOVES_AND_PLANTINGS','PRIORITY_MOVES_ONLY','NEXT_PLANTINGS_ONLY'].map(mode=>`<option ${context.state.mode===mode?'selected':''}>${mode}</option>`).join('')}</select></label>`;
+return `<label>Active Season <input data-nursery-filter="season" value="${context.escape(context.state.season)}"></label><label>Active Sales Year <input type="number" data-nursery-filter="year" value="${context.escape(context.state.year)}"></label>${context.state.view==='bunch-notes-simulator'?`<label>BLOCKALPHA <select data-nursery-block="alpha">${'ABCDEFGHIJKL'.split('').map(a=>`<option ${context.state.location.startsWith(a+'.')?'selected':''}>${a}</option>`).join('')}</select></label><label>BLOCKNUMBER <input type="number" min="1" max="99" data-nursery-block="number" value="${Number(context.state.location.split('.')[1])||10}"></label>`:''}<label>Filter Location Code <select data-nursery-filter="location"><option ${context.state.location==='ALL_LOCATIONS'?'selected':''}>ALL_LOCATIONS</option>${[...data.locations.keys()].map(loc=>`<option ${context.state.location===loc?'selected':''}>${loc}</option>`).join('')}</select></label><label>View Filter <select data-nursery-filter="mode">${nurseryReviewModes(context).map(mode=>`<option ${context.state.mode===mode?'selected':''}>${mode}</option>`).join('')}</select></label>`;
+}
+
+function nurseryReviewModes(context) {
+    const modes=['ALL_MOVES_AND_PLANTINGS','PRIORITY_MOVES_ONLY','NEXT_PLANTINGS_ONLY'];
+    if (context.state.view==='president-command-center' && context.options.request?.requiresApprovalReceipt) modes.push('PENDING_REVIEW');
+    return modes;
+}
+
+function nurseryPendingReviewTable(context) {
+    const table='ph_dylan_decisions_store';
+    const rows=(context.state.refs[table] || []).filter(row=>row.review_status==='PENDING_REVIEW');
+    const headers=['Plan','Submitted decision','Item','From','Target','Notes','Review decision'];
+    const render=row=>[row.plan_id,row.submitted_decision,row.itemcode,row.from_loc,row.override_loc,row.notes]
+        .map(value=>context.escape(value ?? '')).concat(context.options.request.canReviewHistorical
+            ? context.input(table,row,'decision') : 'Pending Dylan review');
+    return {rows,headers,render};
 }
 
 function nurseryTable_alphaDetail(context, subset, planting) {

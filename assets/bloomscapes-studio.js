@@ -10,6 +10,26 @@ function renderCompactToolbarButton(attribute,action,label,pressed) {
     return '<button type="button" '+attribute+'="'+esc(String(action))+'"'+active+'>'+esc(String(label))+'</button>';
 }
 
+/** @param {string|object|null} userOrState Signed-in username or profile. @returns {boolean} */
+function canViewShippingTripTelemetry(userOrState) {
+    const username = typeof userOrState === 'string' ? userOrState : userOrState?.username;
+    if (typeof username !== 'string') return false;
+    const name = username.trim().toLowerCase();
+    return name === 'dylan_collyge' || name === 'jd_jones';
+}
+
+/** @returns {boolean} Whether the authenticated account and its effective identity can see trip telemetry. */
+function phSignedInTripTelemetry() {
+    if (typeof nativeAuthSessionActive === 'undefined' || !nativeAuthSessionActive
+        || typeof nativeAuthProfile === 'undefined' || typeof nativeAuthSessionUserId === 'undefined'
+        || !nativeAuthProfile?.id || nativeAuthProfile.id !== nativeAuthSessionUserId
+        || typeof currentUser === 'undefined' || currentUser !== nativeAuthProfile.username
+        || nativeAuthProfile.active === false || nativeAuthProfile.disabled_at || nativeAuthProfile.must_change_password
+        || !canViewShippingTripTelemetry(nativeAuthProfile)) return false;
+    const preview = typeof borrowedHelpPreview === 'function' && borrowedHelpPreview();
+    return !preview || nativeAuthProfile.username === 'dylan_collyge' && canViewShippingTripTelemetry(preview);
+}
+
 /**
  * @param {object} state Current dispatch form.
  * @returns {object} Crew size and route origin.
@@ -26,7 +46,7 @@ function phWorkChosenCrew(state) {
  * @returns {string} Accessible metric pills, or empty markup without a load.
  */
 function phBuggyMetricPills(load,fuelDigits = 3) {
-    if (!load) return '';
+    if (!load || !phSignedInTripTelemetry()) return '';
     const values = [
         ['Fuel','⛽ '+load.fuelGal.toFixed(fuelDigits)+' gal'],
         ['Get Load','⏱️ Get Load: '+load.getLoadMin+'m'],
@@ -43,10 +63,14 @@ function phBuggyMetricPills(load,fuelDigits = 3) {
  * @returns {void}
  */
 function paintPhSelectedMetrics(state) {
+    const output = state.root.querySelector('[data-ph-selected-metrics]');
+    if (!phSignedInTripTelemetry()) {
+        output.replaceChildren();
+        return;
+    }
     const rows = state.snapshot.rows.filter(row => state.selected.has(row.pull_tag_id));
     const load = rows.length && phEstimateBuggyLoad(rows,phWorkChosenCrew(state));
-    const output = state.root.querySelector('[data-ph-selected-metrics]');
-    output.innerHTML = phBuggyMetricPills(load);
+    output.innerHTML = phBuggyMetricPills(load,2);
     if (rows.length && !load) output.textContent = 'Estimate unavailable for this route.';
 }
 
@@ -170,12 +194,17 @@ function paintPhWorkState(state, rows) {
 
 let bloomscapesStudioEntry = '';
 
+/** @param {string} phase Optional work type.
+ * @returns {unknown} Studio navigation result. */
 function openBloomscapesFieldWorkStudio(phase='') {
-    const parkHillStudio=typeof canBuildPhOrderPullWork==='function' && canBuildPhOrderPullWork()
-        && canUseBloomscapesWorkStudio();
+    const productionStudio=globalThis.document?.documentElement?.hasAttribute('data-agmetric-shadow') && getBloomscapesFarm()==='10-PH';
+    const parkHillStudio=canUseBloomscapesWorkStudio()
+        && (productionStudio || typeof canBuildPhOrderPullWork==='function' && canBuildPhOrderPullWork());
     return switchView('field-work-studio',{studioPhase:phase,parkHillStudio});
 }
 
+/** @param {string} requested Requested route. @param {object} options Navigation context.
+ * @returns {void} Selects the requested workspace. */
 function prepareBloomscapesStudioNavigation(requested,options) {
     const route=requested==='production-workflow' ? productionWorkflowActive : requested;
     const phase=route==='field-work-studio' ? options?.studioPhase || '' : bloomscapesStudioRoute(route);
@@ -190,25 +219,40 @@ function selectBloomscapesStudioEntry(key,phase) {
     const frame=bloomscapesDepartmentFrames.get(key+':bloomscapes-studio');
     const panel=frame?.querySelector('[data-studio-module]');
     if (!frame) bloomscapesStudioEntry=phase;
+    else if (!phase) panel?.querySelector('[data-module-back]')?.click();
     else if (phase && phase!==panel?.dataset.studioPhase) {
         frame.querySelector('[data-open-module="'+phase+'"]')?.click();
     }
     markViewDirty('production');
 }
 
+function syncStudioTileFilter(menu) {
+    const query = menu.querySelector('[data-studio-menu-search]').value;
+    let count = 0;
+    for (const control of menu.querySelectorAll('[data-open-module]')) {
+        control.hidden = !canDisplayFieldWorkSubview(control.dataset.openModule);
+        const matches = matchesBloomscapesModuleSearch(query,[control.textContent]);
+        control.classList.toggle('studio-filtered-out', !matches);
+        if (!control.hidden && matches) count++;
+    }
+    menu.querySelector('[data-studio-empty]').hidden = count > 0;
+}
+
+/** @returns {string} Studio landing markup. */
 function renderBloomscapesWorkStudio() {
     if (!canUseBloomscapesWorkStudio()) return '';
     return '<section data-bloomscapes-studio><nav data-studio-modules aria-label="Work types">'
         +'<input type="search" data-studio-menu-search placeholder="Search work types…" aria-label="Search work types">'
-        +BLOOMSCAPES_STUDIO_PHASES.map(([key,label,kind,,description])=>'<button type="button" data-open-module="'+key+'" data-work-type="'+(kind==='HAULING'?'CONSOLIDATE_INVENTORY':kind)+'"><strong>'+esc(label)+'</strong>'
-            +(description ? '<span>'+esc(description)+'</span>' : '')+'</button>').join('')
+        +BLOOMSCAPES_STUDIO_PHASES.map(([key,label,kind,,description])=>renderStudioTile(key,label,kind,description)).join('')
         +(typeof canCreateBloomscapesTreeGrading==='function' && canCreateBloomscapesTreeGrading()
-            ? '<button type="button" data-open-module="tree-grading"><strong>Tree Grading</strong></button>' : '')
-        +(typeof phWaterMayOpen==='function' && phWaterMayOpen()
-            ? '<button type="button" data-open-module="water"><strong>💧 Water</strong></button>' : '')
+            ? renderStudioTile('tree-grading','Tree Grading') : '')
+        +(typeof phWaterMayOpen==='function' && phWaterMayOpen() ? renderStudioTile('water','Water') : '')
+        +'<p role="status" data-studio-empty hidden>No matching work types.</p>'
         +'</nav><div data-studio-module></div></section>';
 }
 
+/** @param {Element} host Mounted Studio frame.
+ * @returns {void} Binds work type selection. */
 function mountBloomscapesWorkStudio(host) {
     const menu=host.querySelector('[data-studio-modules]');
     const panel=host.querySelector('[data-studio-module]');
@@ -218,20 +262,25 @@ function mountBloomscapesWorkStudio(host) {
         if (key) void openBloomscapesStudioModule(menu,panel,key).catch(error=>studioFailure(panel,error));
     });
     const search = menu.querySelector('[data-studio-menu-search]');
-    search.oninput = () => {
-        for (const control of menu.querySelectorAll('[data-open-module]')) {
-            control.hidden = !matchesBloomscapesModuleSearch(search.value,[control.textContent]);
-        }
-    };
+    search.oninput = () => syncStudioTileFilter(menu);
+    syncStudioTileFilter(menu);
     syncGlobalHeaderChrome({reason:'studio-module-search',force:true});
     const entry=bloomscapesStudioEntry;
     bloomscapesStudioEntry='';
     if (entry) menu.querySelector('[data-open-module="'+entry+'"]')?.click();
 }
 
+function backStudioTileWorkspace() {
+    const frame = document.querySelector('#view-production > [data-department-workspace]');
+    const back = frame?.querySelector('[data-module-back], [data-studio-return]:not([hidden])');
+    if (!back) return false;
+    back.click();
+    return true;
+}
+
 async function openBloomscapesStudioModule(menu,panel,key) {
     if (!canUseBloomscapesWorkStudio()) return;
-    if (key==='water' && !phWaterMayOpen()) return;
+    if (!canDisplayFieldWorkSubview(key)) return;
     panel.dataset.studioPhase=key;
     menu.hidden=true;
     const titles = {'tree-grading':'Tree Grading',water:'Water'};
@@ -239,6 +288,7 @@ async function openBloomscapesStudioModule(menu,panel,key) {
     panel.innerHTML='<header class="studio-breadcrumb"><button type="button" data-module-back>← Work Types</button><h3>'+title+'</h3><span data-module-summary></span></header><div data-module-body></div>';
     const body=panel.querySelector('[data-module-body]');
     panel.querySelector('[data-module-back]').addEventListener('click',()=>{panel.replaceChildren();delete panel.dataset.studioPhase;menu.hidden=false;syncGlobalHeaderChrome({reason:'studio-modules',force:true});});
+    syncGlobalHeaderChrome({reason:'studio-module-open',force:true});
     if (key==='tree-grading') return mountBloomscapesTreeGrading(body);
     if (key==='water') return mountPhProductionWater(body);
     body.appendChild(document.createElement('div')).dataset.studioExcel='true';
@@ -267,12 +317,9 @@ async function openBloomscapesScopedWork(body,panel,key,source,selection) {
         await ensureBloomscapesFieldQueue();
         if (!body.isConnected || owner!==getSupabaseReadIdentityScope() || farm!==getBloomscapesFarm()) return;
         const phase=BLOOMSCAPES_STUDIO_PHASES.find(([id])=>id===key);
-        if (!bloomscapesCanChooseWork(phase[2])) {
-            body.textContent='You do not have permission to create this work.';
-            return;
-        }
         const work=bloomscapesFieldQueueState.rows.filter(row=>row.work_view===phase[2] && row.farm_code===farm);
         panel.querySelector('[data-module-summary]').textContent=work.length+' Lines · '+work.reduce((sum,row)=>sum+Number(row.quantity || 0),0).toLocaleString()+' Cans';
+        if (!canEditBloomscapesStudioWork(key) || !bloomscapesCanChooseWork(phase[2])) return;
         body.innerHTML=renderBloomscapesWorkCreator('bloomscapes-field-jobs');
         await mountBloomscapesWorkCreator(body,{phase:key,quick:true,source,selection});
     } catch (error) { if (body.isConnected) body.textContent=error.message; }

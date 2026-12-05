@@ -1,3 +1,14 @@
+/** @param {string} tab Manager route key. @returns {string} Corresponding table key, if registered. */
+function getManagerTableManagementKey(tab = '') {
+    const key = String(tab || '').trim().toLowerCase();
+    const aliases = {'assigned-items':'assigned-items','assigned-items-export':'assigned-items','company-directory':'company-directory','inquiry-coverage':'inquiry-coverage','item-inquiry-coverage':'inquiry-coverage','customer-assignments':'customer-assignments','customer-rep-map':'customer-assignments','user-role-access':'user-role-access','access-control':'user-role-access','av-note-users':'av-note-users','av-blanks-photo-bypass':'av-note-users','season':'season','season-settings':'season','app-season-settings':'season','season-priority':'season-priority'};
+    return aliases[key] || (key !== 'prod-schedule' && globalThis.GncNurseryModel?.TABLES?.some(item => item.id === key) ? key : '');
+}
+/** @param {string} key Table directory key. @returns {string} Corresponding shared tab, if registered. */
+function getManagerTableManagementLegacyTab(key = '') {
+    return {'assigned-items':'assigned-items-export','customer-assignments':'customer-rep-map','user-role-access':'access-control','av-note-users':'av-blanks-photo-bypass','season':'season-settings','season-priority':'season-priority'}[key] || '';
+}
+
 const tableDirectoryDetails = {
     'assigned-items':['Assigned Items','Set default owners for inventory items.'],
     'user-controls':['User Controls','Manage user profiles, farm access and permissions.'],
@@ -11,8 +22,6 @@ const tableDirectoryDetails = {
     'av-note-users':['AV Note Users','Manage access to availability notes.'],
     season:['Season','Manage season settings.'],
     'season-priority':['Season Priority','Review priorities by season.'],
-    'production-schedule':['Production Schedule','Review the production plan.'],
-    'prod-schedule':['Production Schedule','Review the production plan.'],
     'president-command-center':['President Command Center','Review nursery planning decisions.'],
     'approved-execution-plan':['Approved Execution Plan','View approved work and planting plans.'],
     'bunch-notes-simulator':['Bunch Notes Simulator','Review proposed bunch notes and issues.'],
@@ -23,9 +32,11 @@ const tableDirectoryDetails = {
     'scientific-evidence':['Scientific Evidence Log','Review evidence for nursery water ratings.']
 };
 
+/** @param {object} access Current Manager grants. @returns {object[]} Visible table definitions. */
 function getManagerTableManagementItems(access = getManagersToolAccess()) {
     return [
-        ...(globalThis.GncNurseryModel?.TABLES || []).map(item => ({...item,visible:canViewNurseryCommandTables()})),
+        ...(globalThis.GncNurseryModel?.TABLES || []).filter(item => item.id !== 'prod-schedule')
+            .map(item => ({...item,visible:canViewNurseryCommandTables()})),
         {id:'user-controls',label:'User_Controls',section:'editable',visible:access.canManageAccessControl && currentUser==='dylan_collyge'},
         {id:'ph-job-codes',label:'10-PH_job_codes',section:'editable',visible:isFullAppAdministrator() && getBloomscapesFarm()==='10-PH'},
         {id:'tx-job-codes',label:'20-TX_job_codes',section:'editable',visible:isFullAppAdministrator() && getBloomscapesFarm()==='20-TX'},
@@ -38,7 +49,6 @@ function getManagerTableManagementItems(access = getManagersToolAccess()) {
         { id:'av-note-users', label:'AV Note Users', section:'editable', visible:access.canManageAvBlanksPhotoBypass },
         { id:'season', label:'Season', section:'editable', visible:access.canManageSeasonSettings },
         { id:'season-priority', label:'Season Priority', section:'editable', visible:access.canViewSeasonPriority },
-        { id:'production-schedule', label:'PROD SCHEDULE 102726 (2026-10-29_1232)', section:'schedule', visible:access.canViewProductionSchedule },
         { id:'historical-drive-mode', label:'Historical Drive Mode', section:'archive', visible:canUseHistoricalRequests() },
         { id:'historical-soc-open-orders', label:'Historical SOC Open Orders', section:'archive', visible:canUseHistoricalRequests() },
         { id:'historical-soc-reserves', label:'Historical SOC Reserves', section:'archive', visible:canUseHistoricalRequests() },
@@ -47,14 +57,15 @@ function getManagerTableManagementItems(access = getManagersToolAccess()) {
     ].filter(item => item.visible).map(item => ({...item,label:tableDirectoryDetails[item.id]?.[0] || item.label}));
 }
 
+/** @param {object[]} items Visible table definitions. @returns {object[]} Cards in directory order. */
 function managerTableDirectoryItems(items) {
     const order = ['assigned-items','user-controls','ph-job-codes','tx-job-codes','user-role-access','company-directory',
         'customer-assignments','action-discrepancy','inquiry-coverage','av-note-users','season','season-priority'];
-    const schedules = items.filter(item => item.nursery
-        || item.section === 'schedule' && !items.some(row => row.id === 'prod-schedule'));
+    const schedules = items.filter(item => item.nursery);
     return [...order.map(key => items.find(item => item.id === key)).filter(Boolean), ...schedules];
 }
 
+/** @param {string} content Mounted table markup. @param {string} selected Active table key. @param {object[]} items Visible tables. @param {string} query Directory filter. @param {Function} escape HTML escaper. @returns {string} Workspace markup. */
 function renderManagerTableWorkspaceMarkup(content, selected, items, query, escape) {
     const directory = managerTableDirectoryItems(items);
     if (!selected) return renderManagerTableDirectoryMarkup(directory, query, escape);
@@ -75,10 +86,12 @@ function renderManagerTableWorkspaceMarkup(content, selected, items, query, esca
     </section>`;
 }
 
+/** @param {object} item Table choice. @param {string} selected Active table key. @param {Function} escape HTML escaper. @returns {string} Option markup. */
 function renderManagerTableOption(item,selected,escape) {
     return `<option value="${escape(item.id)}" data-manager-table-pill="${escape(item.id)}" aria-pressed="${item.id === selected}">${escape(item.label)}</option>`;
 }
 
+/** @param {object[]} directory Table cards. @param {string} query Directory filter. @param {Function} escape HTML escaper. @returns {string} Directory markup. */
 function renderManagerTableDirectoryMarkup(directory, query, escape) {
     const search = String(query || '').trim().toLowerCase();
     const cards = directory.map(item => renderManagerTableChoice(item,search,escape)).join('');
@@ -88,6 +101,7 @@ function renderManagerTableDirectoryMarkup(directory, query, escape) {
     </section>`;
 }
 
+/** @param {object} item Table card. @param {string} search Normalized filter. @param {Function} escape HTML escaper. @returns {string} Card markup. */
 function renderManagerTableChoice(item,search,escape) {
     const description = tableDirectoryDetails[item.id]?.[1] || item.description || '';
     const hidden = search && !(item.label+' '+description).toLowerCase().includes(search) ? 'hidden' : '';
@@ -97,6 +111,7 @@ function renderManagerTableChoice(item,search,escape) {
         <span class="admin-directory-chevron" aria-hidden="true">›</span>
     </button>`;
 }
+/** @param {Iterable} sources Assigned plant groups. @param {object} index Search index. @param {Function} indexRow Row indexer. @returns {void} Indexes each distinct source. */
 function indexAssignedPlantGroupSources(sources, index, indexRow) {
     for (const source of new Set(sources)) indexAssignedPlantGroupEntries(source, index, indexRow);
 }
@@ -108,40 +123,7 @@ function indexAssignedPlantGroupEntries(source, index, indexRow) {
     }
 }
 
-function getManagerToolTabs(access = getManagersToolAccess()) {
-    const tabs = [];
-    if (access.canViewApproval) tabs.push({ id: MANAGER_APPROVAL_HOME_VIEW, label: 'Approval' });
-    if (access.canViewMoves) tabs.push({ id: 'moves', label: 'Move' });
-    if (access.canManageSeasonSettings) tabs.push({ id: APP_SEASON_SETTINGS_VIEW, label: 'Season' });
-    if (access.canViewSeasonPriority) tabs.push({ id: MANAGER_SEASON_PRIORITY_VIEW, label: 'Season Priority' });
-    if (access.canViewProductionSchedule) tabs.push({ id: MANAGER_PRODUCTION_SCHEDULE_VIEW, label: 'Production Schedule' });
-    if (access.canViewHrCommand) tabs.push({ id: MANAGER_HR_COMMAND_VIEW, label: 'HR & Labor' });
-    if (access.canManageCompanyDirectory) tabs.push({ id: MANAGER_COMPANY_DIRECTORY_VIEW, label: 'Company Directory' });
-    if (access.canManageAvBlanksPhotoBypass) tabs.push({ id: AV_BLANKS_PHOTO_BYPASS_SETTINGS_VIEW, label: 'AV Note Users' });
-    if (access.canManageItemInquiryCoverage) tabs.push({ id: ITEM_INQUIRY_COVERAGE_SETTINGS_VIEW, label: 'Inquiry Coverage' });
-    if (access.canViewInventoryTransactions) tabs.push({ id: INVENTORY_TRANSACTION_HISTORY_VIEW, label: 'Transaction History' });
-    if (access.canViewTransactionsKeyed) tabs.push({ id: MANAGER_TRANSACTIONS_KEYED_VIEW, label: 'Transactions Keyed' });
-    if (access.canViewOrders) tabs.push({ id: MANAGER_ORDERS_VIEW, label: 'Orders' });
-    if (access.canViewTableManagement) {
-        tabs.push({ id: MANAGER_TABLE_MANAGEMENT_VIEW, label: 'Table Management' });
-        tabs.push({ id: 'action-discrepancy', label: 'Action Discrepancy' });
-    }
-    if (access.canViewAssignedItemsExport) tabs.push({ id: MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW, label: 'Assigned Items' });
-    if (access.canManageCustomerRepMappings) tabs.push({ id: MANAGER_CUSTOMER_REP_MAP_VIEW, label: 'Customer Assignments' });
-    if (access.canViewEvalReports) tabs.push({ id: MANAGER_EVAL_REPORTS_VIEW, label: 'Eval Reports' });
-    if (access.canViewEvalReports2) tabs.push({ id: MANAGER_EVAL_REPORTS_2_VIEW, label: 'Reports' });
-    if (access.canViewHistoricalReport) tabs.push({ id: MANAGER_HISTORICAL_REPORT_VIEW, label: 'Historical Report' });
-    if (access.canViewShortageCancel) tabs.push({ id: MANAGER_SHORTAGE_CANCEL_VIEW, label: 'Shortage/Cancel' });
-    if (access.canViewBlockClearing) tabs.push({ id: MANAGER_BLOCK_CLEARING_VIEW, label: 'Block Clearing' });
-    if (access.canManageAccessControl) tabs.push({ id: MANAGER_ACCESS_CONTROL_VIEW, label: 'User & Role Access' });
-    if (access.canViewCodexOperations) tabs.push({ id: MANAGER_CODEX_OPERATIONS_VIEW, label: 'Codex Operations' });
-
-    if (access.canManageDeliveryRecovery) tabs.push({ id: MANAGER_DELIVERY_RECOVERY_VIEW, label: 'Delivery Recovery' });
-    if (access.canViewLaborHours) tabs.push({ id: 'hours', label: 'Labor Hours' });
-    return tabs;
-}
-
-
+/** @returns {string} Authorized Transactions Keyed markup. */
 function renderTransactionsKeyedPanel() {
     if (!canViewTransactionsKeyed()) return '<div class="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-sm font-bold text-slate-400">Transactions Keyed is available only to Dylan, Megan, and JD.</div>';
     const state = managerTransactionsKeyedState;
@@ -168,6 +150,7 @@ function renderTransactionsKeyedPanel() {
     </div>`;
 }
 
+/** @returns {string} Authorized order drill markup. */
 function renderManagerOrdersPanel() {
     if (!canViewManagerOrders()) return '<div class="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-sm font-bold text-slate-400">Orders is available only to active managers.</div>';
     const state = managerOrdersState;
@@ -210,6 +193,7 @@ function renderManagerOrderBatchCards(batches,sourceLabel) {
     return cards;
 }
 
+/** @returns {string} Authorized historical drill markup. */
 function renderManagerHistoricalReportPanel() {
     if (!canViewManagerHistoricalReport()) {
         return '<div class="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-sm font-bold text-slate-400">Historical Reports are available only to Dylan and Megan.</div>';

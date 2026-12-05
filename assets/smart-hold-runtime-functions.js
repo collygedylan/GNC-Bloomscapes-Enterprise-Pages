@@ -61,6 +61,7 @@ function warmSmartHoldContext(rows = []) {
                 .finally(()=>{context.pending=null;if(context===getSmartHoldContext() && !context.partial && wanted.some(code=>!context.loadedCodes.has(code)))warmSmartHoldContext(rows);});
         }
 
+/** @param {object} row Exact inventory row. @returns {object} Outbound shear guard. */
 function getSmartShearGuard(row) {
             const H = globalThis.AgDataHoldIntelligence, context = getSmartHoldContext();
             if (!H) return { conflict: false };
@@ -81,6 +82,7 @@ function renderSmartHoldMetrics(row, reason = '') {
             return '<div class="smart-hold-metrics"><div><small>Hold Reason</small><b>' + escapeHtml(risk.exact || 'No recorded holdreason') + '</b></div><div><small>GDD Until ON HOLD</small><b>' + (risk.held ? 'CURRENTLY ON HOLD' : risk.onRemaining == null ? 'History unavailable' : risk.onRemaining + ' GDD · ' + (risk.onDate || 'Forecast unavailable')) + '</b></div><div><small>GDD Until OFF HOLD</small><b>' + (risk.offRemaining == null ? 'History unavailable' : risk.offRemaining + ' GDD · ' + (risk.offDate || 'Forecast unavailable')) + '</b></div><small class="smart-estimate">' + escapeHtml(risk.basis) + ' · ' + risk.sampleCount + ' completed cycles. Hold release requires field review; cleanup, treatment and cold holds are not resolved by heat alone.</small></div>';
         }
 
+/** @param {object} guard Outbound conflict evidence. @returns {string} Crew instructions. */
 function smartShearGuardMessage(guard) {
             return 'Outbound Load Commitment: ' + guard.orders + ' Active Order(s) · ' + guard.qty + ' Units · Earliest Load Plan Start: ' + (guard.shipDate || 'Date unconfirmed') + '\nSOC / Dock Load: ' + guard.loads.map(load => load.source + ' ' + (load.order || load.trip) + (load.dock ? ' · Dock ' + load.dock : '')).join(', ') + '\nGDD Before Shear Hold: ' + (guard.onRemaining ?? 'History unavailable') + ' GDD | GDD to Come Off Sheared Hold: ' + (guard.recovery ?? 'History unavailable') + ' GDD | Forecast GDD Before Load Ships: ' + guard.forecast + ' GDD (Short by ' + guard.deficit + ' GDD!)\nProjected Off-Hold Date If Sheared Today: ~' + (guard.offDate || 'History unavailable') + '\nDO NOT SHEAR THIS LOCATION BEFORE LOAD SHIPS — Ship ' + guard.qty + ' units first' + (guard.alternatives.length ? ' (or confirm unsheared alternate location ' + guard.alternatives.join(', ') + ')' : '') + ', then shear!\n' + guard.scope + ' · Planning estimate; confirm field recovery.';
         }
@@ -88,7 +90,7 @@ function smartShearGuardMessage(guard) {
 /** @param {object} row @returns {string} */
 function renderSmartShearGuard(row) {
             const guard = getSmartShearGuard(row);
-            return guard.conflict ? '<aside class="smart-shear-alert" role="note"><strong>🛑 DO NOT SHEAR — GOING OUT ON LOAD</strong><p>' + escapeHtml(smartShearGuardMessage(guard)).replace(/\n/g, '<br>') + '</p></aside>' : '';
+            return renderShearCrewEntry(row) + (guard.conflict ? '<aside class="smart-shear-alert" role="note"><strong>🛑 DO NOT SHEAR — GOING OUT ON LOAD</strong><p>' + escapeHtml(smartShearGuardMessage(guard)).replace(/\n/g, '<br>') + '</p></aside>' : '');
         }
 
 /** @param {Array<object>} rows @returns {Promise<boolean>} */

@@ -152,6 +152,8 @@ function secondaryBackHasVisibleParents(control) {
 }
 
 function formatGlobalHeaderTitle(viewId) {
+    const scheduleTitle = typeof stagingScheduleRouteTitle === 'function' && stagingScheduleRouteTitle(viewId);
+    if (scheduleTitle) return scheduleTitle;
     if (viewId === 'sales-credit') return 'Credit';
     if (viewId === 'historical-requests') return 'Historical Requests';
     if (viewId === 'request-history') return 'Request History';

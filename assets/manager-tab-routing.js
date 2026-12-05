@@ -1,10 +1,11 @@
+/** @param {string} tab Requested Managers tab. @returns {false} Prevents the default action. */
 function setHomeTab(tab = 'dashboard') {
     const requestedTab = String(tab || 'dashboard').trim().toLowerCase();
     if (!managerTableManagementDirectOpen && requestedTab === MANAGER_TABLE_MANAGEMENT_VIEW) return openManagerTableManagement();
     if (requestedTab === 'action-discrepancy') return openManagerTableManagement(requestedTab);
     if (requestedTab === MANAGER_SALES_REPS_VIEW) return openManagerSalesRepsModule();
     if (!managerTableManagementDirectOpen && requestedTab===MANAGER_ACCESS_CONTROL_VIEW) return openDirectManagerUserDirectory();
-    if (!managerTableManagementDirectOpen && typeof getManagerTableManagementKey === 'function' && getManagerTableManagementKey(requestedTab)) return openManagerTableManagement(getManagerTableManagementKey(requestedTab));
+    if (shouldOpenManagerTableTab(requestedTab)) return openManagerTableManagement(getManagerTableManagementKey(requestedTab));
     if (!managerTableManagementDirectOpen && requestedTab === MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW) return openManagerTableManagement('assigned-items');
     if (!managerTableManagementDirectOpen && requestedTab === MANAGER_COMPANY_DIRECTORY_VIEW) return openManagerTableManagement('company-directory');
     if (!managerTableManagementDirectOpen && requestedTab === ITEM_INQUIRY_COVERAGE_SETTINGS_VIEW) return openManagerTableManagement('inquiry-coverage');
@@ -27,7 +28,6 @@ function setHomeTab(tab = 'dashboard') {
     syncGlobalHeaderChrome({reason:'manager-module',force:true});
     return false;
 }
-
 function resolveAllowedHomeTab(requestedTab) {
     if (nativeAuthSessionActive && bloomscapesWorkflowTab(requestedTab)) return requestedTab;
     if (requestedTab === BLOOMSCAPES_ARCHITECTURE_TAB &&
@@ -53,7 +53,7 @@ function resolveAllowedHomeTab(requestedTab) {
     if (requestedTab === MANAGER_CODEX_OPERATIONS_VIEW && canViewCodexOperations()) return MANAGER_CODEX_OPERATIONS_VIEW;
     if (requestedTab === MANAGER_DELIVERY_RECOVERY_VIEW && canManageRequestDeliveryRecovery()) return MANAGER_DELIVERY_RECOVERY_VIEW;
     if (requestedTab === MANAGER_SEASON_PRIORITY_VIEW && canViewManagerSeasonPriority()) return MANAGER_SEASON_PRIORITY_VIEW;
-    if (requestedTab === MANAGER_PRODUCTION_SCHEDULE_VIEW && getManagersToolAccess().canViewProductionSchedule) return MANAGER_PRODUCTION_SCHEDULE_VIEW;
+    if (requestedTab === MANAGER_PRODUCTION_SCHEDULE_VIEW && window.GncStagingOperations?.canViewManagerSchedule()) return MANAGER_PRODUCTION_SCHEDULE_VIEW;
     if (requestedTab === MANAGER_HR_COMMAND_VIEW && getManagersToolAccess().canViewHrCommand) return MANAGER_HR_COMMAND_VIEW;
     if (requestedTab === MANAGER_COMPANY_DIRECTORY_VIEW && getManagersToolAccess().canManageCompanyDirectory) return MANAGER_COMPANY_DIRECTORY_VIEW;
     if (requestedTab === MANAGER_TABLE_MANAGEMENT_VIEW && canAccessView('managers')) return MANAGER_TABLE_MANAGEMENT_VIEW;
@@ -62,7 +62,6 @@ function resolveAllowedHomeTab(requestedTab) {
 }
 
 function leavePreviousHomeTab(previousTab, nextTab) {
-    if (previousTab === MANAGER_PRODUCTION_SCHEDULE_VIEW && previousTab !== nextTab) window.GncProductionSchedule?.unmount();
     if (previousTab === MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW && previousTab !== nextTab) destroyManagerAssignedItemsView();
     if (previousTab === MANAGER_CUSTOMER_REP_MAP_VIEW && previousTab !== nextTab) destroyCustomerRepMappingView();
     if (previousTab === MANAGER_HR_COMMAND_VIEW && previousTab !== nextTab) unmountAlphaCommandCenter('hr');
@@ -187,7 +186,7 @@ function addManagerAssignedColumnCandidates(index, fields, addGroup) {
         if (lookup) addGroup(allowed.map(value => lookup.get(value) || []));
     }
 }
-
+/** @param {object} index Assigned-row index. @param {Map} fields Column filters. @param {string} activeKey Assignment filter. @param {Array} terms Search terms. @param {Array} sourceRows Source rows. @returns {object} Candidate positions and intersections. */
 function getManagerAssignedFilterCandidates(index, fields, activeKey, terms, sourceRows) {
     const groups = [];
     const addGroup = lists => appendManagerAssignedCandidateGroup(groups, lists, sourceRows.length);
@@ -201,7 +200,7 @@ function getManagerAssignedFilterCandidates(index, fields, activeKey, terms, sou
     const required = groups.map(group => new Set(group));
     return { candidates, required };
 }
-
+/** @param {Map} groups Location groups. @param {string} code Item code. @param {object} row Assignment row. @returns {void} Adds the row location to its group. */
 function groupManagerAssignedLocations(groups, code, row) {
     const key = JSON.stringify([code, row.ASSIGNEDTO, row.zone_override_active === true]);
     const prior = groups.get(key);
@@ -212,7 +211,7 @@ function groupManagerAssignedLocations(groups, code, row) {
     const locations = new Set([...getAssignedLocationTokens(prior), ...getAssignedLocationTokens(row)].filter(Boolean));
     groups.set(key, { ...row, LOCATIONCODE: [...locations].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).join(', ') });
 }
-
+/** @param {Array} defaults Owner receipts. @param {Map} assignments Exact-row overrides. @param {object} state Assigned Items state. @returns {void} Mirrors verified owners across retained rows. */
 function applyManagerAssignedOwnerMirrors(defaults, assignments, state) {
     const owners = new Map(defaults.map(row => [buildManagerEvalAssignmentKey(row.itemcode || row.itemcode_normalized), row]));
     const update = row => {
@@ -230,7 +229,6 @@ function applyManagerAssignedOwnerMirrors(defaults, assignments, state) {
     if (typeof fullInventory !== 'undefined') sourceRows.push(fullInventory);
     sourceRows.filter(Array.isArray).forEach(rows => rows.forEach(update));
 }
-
 function scheduleAssignedItemsChrome() {
     const state = getManagerAssignedColumnState();
     requestAnimationFrame(() => setTimeout(() => {
