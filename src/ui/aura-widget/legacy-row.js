@@ -1,4 +1,4 @@
-import { make } from "./primitives.js?v=AgData%20v3.1.106";
+import { make } from "./primitives.js?v=AgData%20v3.1.107";
 
 async function reviewOrder(widget, row, review) {
   if (!widget.current() || widget.busy || typeof widget.options.openOrder !== "function") return;
