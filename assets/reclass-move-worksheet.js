@@ -96,6 +96,7 @@ function buildInventoryReclassMoveCommand(payload = {}, state = null) {
     const commandId = String(state.pendingReclassMove && state.pendingReclassMove.command.commandId
         || state.moveCommandId || generateArgosInventoryTransactionId('inventory_reclass_move')).trim();
     state.moveCommandId = commandId;
+    if (payload.transaction?.inquiryHeader) moves[0].inquiryHeader = payload.transaction.inquiryHeader;
     return { commandId, expectedRevision, moves, reclassExplanations: payload.reclassExplanations || {} };
 }
 

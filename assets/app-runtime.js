@@ -86,7 +86,7 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.109';
+        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.110';
         const APP_SHELL_BUILD = String(window.__APP_SHELL_BUILD__ || APP_SHELL_VERSION || '').trim() || APP_SHELL_VERSION;
         const APP_SHELL_BUILD_STORAGE_KEY = 'gnc_app_shell_build_v1';
         const APP_SHELL_QUERY_PARAM = 'shellv';
@@ -21890,7 +21890,7 @@ let dockViewLevel=0; let selectedDockNum=null; let selectedDockStop=null; let pe
         let avBlanksPhotoBypassRemoteLoading = false;
         let avBlanksPhotoBypassDraftUsers = null;
         let avBlanksPhotoBypassAccessCache = null;
-        const APP_VERSION = '3.1.109';
+        const APP_VERSION = '3.1.110';
         const OUTDOOR_MODE_STORAGE_KEY = 'gnc_outdoor_mode_v1';
         let outdoorModeEnabled = false;
 
@@ -35099,6 +35099,7 @@ let searchRenderToken = {};
             argosReclassRowEditorEntries = new Map();
             const candidates = Array.isArray(safeModel.locationRows) ? safeModel.locationRows : [];
             if (typeof applyInventoryExcelFilters === 'function') { applyInventoryExcelFilters('reclass',candidates); setTimeout(paintReclassInventoryExcel,0); }
+            const reportHeader = GncReclassInquiry.draftHeader(argosInventoryTransactionState, getArgosReclassScopeSettings());
             const rowsHtml = candidates.map((entry, index) => {
                 const uid = String(entry && entry.unique_id || '').trim();
                 const values = entry && entry.values || {};
@@ -35109,12 +35110,8 @@ let searchRenderToken = {};
                 const hydrated = expanded;
                 const fieldsHtml = hydrated ? buildArgosReclassRowFieldsHtml(entry) : '';
                 const rowBodyId = getArgosReclassRowBodyId(uid);
-                const metrics = [
-                    ['OH', values.ptronhand],
-                    ['REV', values.ptrreviewed || 0],
-                    ['AVL', values.ptravailable],
-                    ['PRI', values.priority || '—']
-                ].map(([label, value]) => `<span>${escapeHtml(label)} ${escapeHtml(String(value == null || value === '' ? '—' : value))}</span>`).join('');
+                const metrics = GncReclassInquiry.rowMetrics(values);
+                const badge = GncReclassInquiry.worksheetBadge(entry, reportHeader);
                 const scopeActions = getArgosReclassV3ScopeActionsForEntry(entry);
                 const actionCount = getArgosReclassV3ActionCountForEntry(entry);
                 const resolution = getEvalWorkInquiryRowResolution(uid);
@@ -35124,11 +35121,11 @@ let searchRenderToken = {};
                 const optimisticCommand = String(entry && entry.sourceRow && entry.sourceRow.__optimisticReclassMove || '');
                 const proposalSignature = getArgosReclassProposalRenderSignature(uid, resolution);
                 const renderSignature = getArgosReclassRowRenderSignature(entry, {
-                    scopeActions, actionCount, resolution, isOrigin, proposalSignature, optimisticCommand, fieldsHtml
+                    scopeActions, actionCount, resolution, isOrigin, proposalSignature, optimisticCommand, fieldsHtml, badge
                 });
-                return `<section class="argos-reclass-row-card ${isOrigin ? 'argos-reclass-row-card--origin' : ''}" data-reclass-row-card="${escapeHtml(uid)}"  data-reclass-row-index="${index}" data-reclass-model-signature="${escapeHtml(renderSignature)}" data-reclass-proposal-signature="${escapeHtml(proposalSignature)}" data-reclass-optimistic-command="${escapeHtml(optimisticCommand)}" data-reclass-row-expanded="${expanded ? 'true' : 'false'}" data-reclass-scope-actions="${escapeHtml(scopeActions.join(','))}" data-reclass-row-edit-count="${actionCount}" data-eval-row-resolution="${escapeHtml(resolution)}"><div class="argos-reclass-row-title"><button type="button" class="argos-reclass-row-toggle" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="${escapeHtml(rowBodyId)}" onclick="return toggleArgosReclassRowCard(this)"><span class="argos-reclass-row-toggle-copy"><span>${escapeHtml(values.locationcode || 'Unassigned')} · Lot ${escapeHtml(values.lotcode || '—')}</span></span><span class="argos-reclass-row-toggle-side">${isOrigin ? '<em>Originating</em>' : ''}${resolutionBadge}<span class="argos-reclass-all-rows">◂ All Rows (${safeModel.locationRows.length})</span><span class="argos-reclass-row-edit-count" data-reclass-row-edit-count ${actionCount ? '' : 'hidden'}>${actionCount} Action${actionCount === 1 ? '' : 's'}</span><i class="ph-bold ph-caret-down argos-reclass-row-caret" aria-hidden="true"></i></span><span class="argos-reclass-row-toggle-meta">${metrics}</span></button></div><div id="${escapeHtml(rowBodyId)}" class="argos-reclass-row-grid" data-reclass-row-body="${escapeHtml(uid)}" data-reclass-row-hydrated="${hydrated ? 'true' : 'false'}">${fieldsHtml}</div></section>`;
+                return `<section class="argos-reclass-row-card ${isOrigin ? 'argos-reclass-row-card--origin' : ''}" data-reclass-row-card="${escapeHtml(uid)}"  ${badge ? 'style="background-color:#eef6f0"' : ''} data-inquiry-badge="${badge}" data-reclass-row-index="${index}" data-reclass-model-signature="${escapeHtml(renderSignature)}" data-reclass-proposal-signature="${escapeHtml(proposalSignature)}" data-reclass-optimistic-command="${escapeHtml(optimisticCommand)}" data-reclass-row-expanded="${expanded ? 'true' : 'false'}" data-reclass-scope-actions="${escapeHtml(scopeActions.join(','))}" data-reclass-row-edit-count="${actionCount}" data-eval-row-resolution="${escapeHtml(resolution)}"><div class="argos-reclass-row-title"><button type="button" class="argos-reclass-row-toggle" aria-expanded="${expanded ? 'true' : 'false'}" aria-controls="${escapeHtml(rowBodyId)}" onclick="return toggleArgosReclassRowCard(this)"><span class="argos-reclass-row-toggle-copy"><span>${escapeHtml(values.locationcode || 'Unassigned')} · Lot ${escapeHtml(values.lotcode || '—')}${badge ? ' [' + badge + ']' : ''}</span></span><span class="argos-reclass-row-toggle-side">${isOrigin ? '<em>Originating</em>' : ''}${resolutionBadge}<span class="argos-reclass-all-rows">◂ All Rows (${safeModel.locationRows.length})</span><span class="argos-reclass-row-edit-count" data-reclass-row-edit-count ${actionCount ? '' : 'hidden'}>${actionCount} Action${actionCount === 1 ? '' : 's'}</span><i class="ph-bold ph-caret-down argos-reclass-row-caret" aria-hidden="true"></i></span><span class="argos-reclass-row-toggle-meta">${metrics}</span></button></div><div id="${escapeHtml(rowBodyId)}" class="argos-reclass-row-grid" data-reclass-row-body="${escapeHtml(uid)}" data-reclass-row-hydrated="${hydrated ? 'true' : 'false'}">${fieldsHtml}</div></section>`;
             }).join('') || '<div class="p-4 text-sm font-bold text-slate-600">No current rows were found for this ItemCode.</div>';
-            return `<div class="argos-reclass-row-list">${rowsHtml}</div>`;
+            return (safeModel === argosInventoryTransactionState?.inquiryModel ? GncReclassInquiry.modalHeader(argosInventoryTransactionState, reportHeader) : '') + `<div class="argos-reclass-row-list">${rowsHtml}</div>`;
         }
 
         function handleArgosReclassLocationNoteInput(input = null) {
@@ -35871,7 +35868,8 @@ let searchRenderToken = {};
                 transaction: {
                     requestActions: draft.requestActions,
                     holdStopProposals: draft.holdStopProposals,
-                    scope: draft.scope
+                    scope: draft.scope,
+                    inquiryHeader: GncReclassInquiry.draftHeader(state, getArgosReclassScopeSettings())
                 },
                 rowOverlays: draft.rowOverlays,
                 clientVersion: String(APP_SHELL_VERSION || APP_SHELL_BUILD || '').trim()
