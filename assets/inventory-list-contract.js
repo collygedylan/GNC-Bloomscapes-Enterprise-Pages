@@ -1,9 +1,5 @@
-(function (root, factory) {
-    const api = factory();
-    if (typeof module === 'object' && module.exports) module.exports = api;
-    root.AgMetricInventoryList = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-    'use strict';
+'use strict';
+{
     // V1 positions are a wire contract. Never reorder/extend this array without
     // changing the version; canonical cache identity must include that version.
     const version = 'master-list-v3';
@@ -59,13 +55,13 @@
         'tagdeptnote', 'taggingchargeperitem', 'transactionnumber', 'txloadinstructions', 'unitprice',
         'wingdingunits', 'zonecode',
     ].sort());
-    const readColumns = Object.freeze([...physicalColumns, 'eval_baseline_available', 'initial_loc_photo_match'].sort());
+    const readColumns = Object.freeze([...physicalColumns, 'eval_baseline_available', 'initial_loc_photo_match', 'ps_line_id'].sort());
     const csvNumericColumns = new Set([
         'flyer_match', 'flyer_loc_match_qty', 'flyer_initial_ptr',
         'eval_task_recount_qty', 'eval_task_moved_up_qty', 'loc_match_pct',
         'baseline_on_hand', 'initial_photo_match_qty', 'loc_photo_match', 'eval_baseline_available', 'initial_loc_photo_match',
     ]);
-    const aliases = Object.freeze(columns.map((column, index) => 'f' + index));
+    const aliases = Object.freeze(Array.from(columns.keys(), index => 'f' + index));
     const select = columns.map((column, index) => aliases[index] + ':' + column).join(',');
     const metadataKey = '__inventoryCompleteness';
     const numericColumns = new Set([
@@ -237,10 +233,12 @@
         const metadata = getCompleteness(row);
         if (!metadata || metadata.version !== version || metadata.kind !== 'detail') return false;
         let fence;
-        try { fence = detailContext(context); } catch (_) { return false; }
+        try { fence = detailContext(context); } catch { return false; }
         return (row.unique_id || row.UNIQUE_ID) === fence.uniqueId
             && Object.keys(fence).every((key) => metadata[key] === fence[key]);
     }
-    return Object.freeze({ version, columns, physicalColumns, readColumns, aliases, metadataKey, buildQuery, decodeRow, decodeRows, decodeCsvRows,
+    const api = Object.freeze({ version, columns, physicalColumns, readColumns, aliases, metadataKey, buildQuery, decodeRow, decodeRows, decodeCsvRows,
         markListRow, markDetailRow, getCompleteness, isListRow, isDetailRow });
-});
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    globalThis.AgMetricInventoryList = api;
+}

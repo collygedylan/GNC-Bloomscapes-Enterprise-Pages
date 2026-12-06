@@ -64,14 +64,34 @@ function renderRequestDetailInfo(item, sourceView, options = null) {
     root.classList.toggle('detail-request-reference', compact);
     host.removeAttribute('style');
     host.replaceChildren();
-    if (!compact) {
-        document.getElementById('request-detail-load-state')?.after(host);
+    if (compact) {
+        const key = options?.requestSummaryIntent?.key;
+        if (key && key !== getItemUniqueId(item)) return;
+        root.prepend(host);
+        host.innerHTML = buildRequestOpenInfoHtml(item,sourceView);
+    } else document.getElementById('request-detail-load-state')?.after(host);
+    paintDetailScheduleLine(item,sourceView);
+}
+
+/** @param {object} item Displayed inventory or inquiry row. @param {string} sourceView Detail origin.
+ * @returns {void} Renders the native schedule ID after opening or refreshing this exact row. */
+function paintDetailScheduleLine(item,sourceView) {
+    const root = document.getElementById('view-detail');
+    if (!root || !item || !activeItem || getCurrentVisibleViewId() !== 'detail') return;
+    if (getItemUniqueId(item) !== getItemUniqueId(activeItem)) return;
+    const compact = isCompactQueueDetail(item,sourceView);
+    const anchor = root.querySelector(compact ? '#request-detail-info' : '#det-title-row');
+    const previous = root.querySelector('[data-schedule-line-badge]');
+    const ps = firstNonEmptyValue(item.ps_line_id,item.PS_LINE_ID,item.source_row?.ps_line_id);
+    if (!anchor || !ps || (!compact && sourceView !== 'drive')) {
+        previous?.remove();
         return;
     }
-    const intent = options?.requestSummaryIntent;
-    if (intent?.key && intent.key !== getItemUniqueId(item)) return;
-    root.prepend(host);
-    host.innerHTML = buildRequestOpenInfoHtml(item,sourceView);
+    const badge = previous || document.createElement('span');
+    badge.dataset.scheduleLineBadge = '';
+    badge.textContent = 'PS: ' + ps;
+    if (compact) anchor.prepend(badge);
+    else anchor.after(badge);
 }
 
 function getRequestOpenInfoSnapshot(item = activeItem, detailSourceView = '') {
@@ -185,6 +205,7 @@ function desiredRowNote(item,isManagerApprovalDetail) {
 
 /** @param {object} [item] Active detail row. @param {string} [detailSourceView] Origin view. @returns {void} Renders the request detail fields. */
 function renderRequestDesiredPanel(item = activeItem, detailSourceView = '') {
+    if (detailSourceView === 'drive') paintDetailScheduleLine(item,detailSourceView);
     const panel = document.getElementById('det-request-desired-panel');
     if (!panel) return;
     const safeDetailSourceView = String(detailSourceView || activeDetailSourceView || lastView || '').trim().toLowerCase();

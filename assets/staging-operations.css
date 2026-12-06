@@ -45,15 +45,67 @@
   padding: .4rem 0;
   border-top: 1px solid #34634d;
 }
-.prod-schedule-shell nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem;
-  margin-block: .65rem;
+.prod-schedule-shell {
+  margin: 0 .35rem;
+  padding: .35rem;
 }
-.prod-schedule-shell nav button[aria-pressed=true] {
-  background: #1c5c3e;
-  border-color: #84e2ab;
+.prod-schedule-shell > p:empty {
+  display: none;
+}
+.schedule-funnel-title {
+  margin: 0;
+  padding: .25rem;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.schedule-funnel-launcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .4rem;
+}
+.schedule-funnel-launcher button,
+.prod-upcoming-list > button {
+  display: grid;
+  align-content: center;
+  gap: .15rem;
+  min-width: 0;
+  text-align: start;
+  background:
+    linear-gradient(
+      150deg,
+      #103220,
+      #081c12);
+  padding: .55rem .7rem;
+}
+.schedule-funnel-launcher small,
+.prod-upcoming-list > button small {
+  color: #afd3bd;
+}
+.schedule-worklist-controls {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: .25rem;
+  overflow-x: auto;
+  padding-block: .15rem;
+}
+.schedule-worklist-controls :is(input, select, button) {
+  min-height: 32px;
+  height: 34px;
+  padding: .15rem .35rem;
+  min-width: 5rem;
+}
+.schedule-worklist-controls input {
+  flex: 1 1 9rem;
+}
+.schedule-worklist-controls button {
+  white-space: nowrap;
+}
+.schedule-routing-fields {
+  display: grid;
+  gap: .3rem;
+  overflow-wrap: anywhere;
 }
 .prod-schedule-shell [data-prod-schedule-mount] {
   min-width: 0;

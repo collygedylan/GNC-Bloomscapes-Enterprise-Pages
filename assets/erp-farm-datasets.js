@@ -443,7 +443,7 @@ function retainConfirmedAssignments(port, args, receipt) {
     if (!entry?.snapshot) return;
     const ids = new Set(receipt.lines);
     entry.snapshot = { ...entry.snapshot, rows: entry.snapshot.rows.map(row => ids.has(row.sched_line_id)
-        ? { ...row, locationcode: receipt.block } : row) };
+        ? { ...row, ...confirmedRoute(row,receipt), locationcode: receipt.block } : row) };
 }
 function plantingOperation(call, command, port) {
     return async (args, options) => {
@@ -483,7 +483,7 @@ async function savePlantingType(call, port, args, options) {
     }
     const entry = farmSnapshots.get(JSON.stringify([port.readScope(), args.p_farm]));
     if (entry?.snapshot) entry.snapshot = { ...entry.snapshot, rows: entry.snapshot.rows.map(row =>
-        row.sched_line_id === receipt.line ? { ...row, updated_at: receipt.updatedAt,
+        row.sched_line_id === receipt.line ? { ...row, ...confirmedRoute(row,receipt), updated_at: receipt.updatedAt,
             source_metadata: { ...row.source_metadata, planting_type: receipt.type,
                 planting_type_updated_by: receipt.updatedBy, planting_type_updated_at: receipt.updatedAt } } : row) };
     return receipt;
@@ -493,7 +493,7 @@ function createProdScheduleApi(port) {
     const rpc = (name, required, optional) => bindStagingScheduleRpc(port, name, required, optional);
     const planting = rpc('staging_planting_ops_v1', ['p_farm', 'p_command'],
         ['p_block', 'p_after', 'p_lines', 'p_stage', 'p_client_op_id', 'p_items', 'p_line', 'p_type', 'p_expected_type',
-            'p_row', 'p_item', 'p_qty', 'p_date', 'p_location', 'p_expected_price', 'p_search']);
+            'p_row', 'p_item', 'p_qty', 'p_date', 'p_location', 'p_expected_price', 'p_search', 'p_note', 'p_source_row']);
     return Object.freeze({
         executePlanting: executePlanting.bind(null, planting, port),
         readSchedule: readDivisionSchedule.bind(null, port),
