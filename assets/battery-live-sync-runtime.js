@@ -1,7 +1,9 @@
 function batteryRuntimeError(error) {
-    if (error?.name !== 'AbortError') globalThis.reportHandledRuntimeIssue?.('battery_live_sync', error?.code || 'READ_FAILED');
+    if (error?.name==='AbortError' || ['REQUEST_ABORTED','ABORT_ERR','FARM_PREPARATION_PAUSED','DATASET_READ_SCOPE_CHANGED'].includes(error?.code)) return;
+    globalThis.reportHandledRuntimeIssue?.('battery_live_sync', isRetryableFarmReadTransport(error) || [502,503,504].includes(Number(error?.status)) ? 'READ_FAILED' : error?.code || 'READ_FAILED');
 }
 
+/** @param {object} constraints Media constraints. @returns {Promise<MediaStream>} A stream owned by the visible session. */
 async function requestBatteryMediaStream(constraints) {
     const governor = window.BloomscapesBatteryGovernor;
     const signal = governor.signal();
@@ -45,6 +47,7 @@ function resumeBatteryMedia() {
     if (nativeAuthSessionActive && currentUser) void connectBloomscapesRadioInbox(false).catch(batteryRuntimeError);
 }
 
+/** @returns {void} Registers the shared battery and realtime lifecycle. */
 function installBatteryLiveSyncRuntime() {
     const governor = window.BloomscapesBatteryGovernor;
     governor.setWakeHandler(checkBatteryActiveView);

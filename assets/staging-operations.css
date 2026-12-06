@@ -381,6 +381,40 @@ dialog.prod-schedule-inline-editor {
 .prod-planting-ops [role=alert] {
   color: #ffdb92;
 }
+#view-managers:has(#manager-production-schedule-root:not([hidden], .hidden) .prod-schedule-shell) #manager-subview-rail {
+  position: static !important;
+  inset-block-start: auto;
+}
+.prod-upcoming-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .55rem;
+}
+.prod-upcoming-list article,
+.prod-planting-recorder {
+  display: grid;
+  gap: .45rem;
+  min-width: 0;
+  padding: .7rem;
+  border: 1px solid #448b65;
+  border-radius: .55rem;
+  background:
+    linear-gradient(
+      150deg,
+      #103220,
+      #081c12);
+}
+.prod-planting-recorder fieldset {
+  display: grid;
+  min-width: 0;
+  gap: .45rem;
+}
+.prod-planting-recorder :is(ol, ul) {
+  overflow-wrap: anywhere;
+}
+.prod-planting-recorder [hidden] {
+  display: none;
+}
 
 /* src/views/grower/grower-workspace.css */
 :host {

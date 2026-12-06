@@ -5,6 +5,7 @@ function bloomscapesFarmSnapshotSignal(background) {
     return background ? background.signal() : window.BloomscapesBatteryGovernor.viewSignal();
 }
 
+/** @param {string} farm Farm code. @param {object} background Read lifecycle. @returns {Promise<string>} Farm snapshot revision. */
 async function readBloomscapesFarmRevision(farm,background) {
     if (background) await background.checkpoint();
     const signal = bloomscapesFarmSnapshotSignal(background);
@@ -18,7 +19,19 @@ async function readBloomscapesFarmRevision(farm,background) {
     return JSON.stringify([data.revision,status.rows]);
 }
 
+/** @param {string} farm Farm code. @param {Function} assertCurrent Checks ownership. @param {object} background Read lifecycle. @param {Function} publishOwners Verified assignment publisher. @returns {Promise<object>} Complete stable snapshot. */
 async function readBloomscapesFarmSnapshot(farm,assertCurrent,background,publishOwners) {
+    for (let attempt=0;attempt<3;attempt++) {
+        assertCurrent();
+        try { return await readOneFarmSnapshot(farm,assertCurrent,background,publishOwners); }
+        catch (error) {
+            if (error.code!=='FARM_SNAPSHOT_REVISION_CHANGED') throw error;
+            if (attempt===2) throw Object.assign(new Error('Farm snapshot changed on all three reads.'),{code:'FARM_SNAPSHOT_UNSTABLE',cause:error});
+        }
+    }
+}
+
+async function readOneFarmSnapshot(farm,assertCurrent,background,publishOwners) {
     if (background) await background.checkpoint();
     const [lastSyncRevisionAt,revision] = await Promise.all([
         readBatteryRevisionPulse(farm,bloomscapesFarmSnapshotSignal(background)),readBloomscapesFarmRevision(farm,background)
@@ -60,6 +73,7 @@ async function readBloomscapesFarmSnapshotTables(farm,assertCurrent,background) 
     return completed;
 }
 
+/** @param {string} farm Farm code. @param {AbortSignal} signal Active scope. @param {object} background Read lifecycle. @returns {Promise<object>} Verified farm owners. */
 async function readBloomscapesAssignedOwnerSnapshot(farm,signal,background) {
     if (!bloomscapesFarmState.confirmed) throw new DOMException('Session farm is not confirmed.','AbortError');
     if (background) await background.checkpoint();
@@ -93,10 +107,12 @@ async function readBloomscapesFarmTable(table,column,order,farm,assertCurrent,si
     const first = await read(0);
     assertCurrent();
     const total = first?.total;
-    if (!Number.isSafeInteger(total) || total < 0 || total > 100000 || !isCompleteFarmSnapshotPage(first,0,total)) {
+    if (!Number.isSafeInteger(total) || total < 0 || total > 100000) {
         throw new Error('Farm snapshot count was not confirmed.');
     }
-    const rows = first.rows;
+    if (!isCompleteFarmSnapshotPage(first,0,total)) throw changingFarmPage();
+    const rows=first.rows.slice(0,0), keys=new Set();
+    appendSnapshotKeys(rows,keys,first.rows,order);
     for (let offset=FARM_SNAPSHOT_PAGE_SIZE;offset<total;) {
         const width = table === 'gnc_all_soc_master' && !background?.isSpeculative() ? INTERACTIVE_SOC_READ_WIDTH : 1;
         const count = Math.min(width,Math.ceil((total-offset)/FARM_SNAPSHOT_PAGE_SIZE));
@@ -104,16 +120,31 @@ async function readBloomscapesFarmTable(table,column,order,farm,assertCurrent,si
         const pages = await Promise.all(offsets.map(read));
         assertCurrent();
         if (!pages.every((page,index)=>isCompleteFarmSnapshotPage(page,offsets[index],total))) {
-            throw new Error('Complete farm snapshot could not be verified; previous inventory retained.');
+            throw changingFarmPage();
         }
-        for (const page of pages) rows.push(...page.rows);
+        for (const page of pages) appendSnapshotKeys(rows,keys,page.rows,order);
         offset += count * FARM_SNAPSHOT_PAGE_SIZE;
     }
+    if (rows.length!==total) throw changingFarmPage();
     return rows;
 }
 
+function changingFarmPage() {
+    return Object.assign(new Error('Complete farm snapshot could not be verified; previous inventory retained.'),{code:'FARM_SNAPSHOT_REVISION_CHANGED'});
+}
+
+function appendSnapshotKeys(records,keys,rows,key) {
+    for (const row of rows) {
+        const id=typeof row==='object'?row?.[key]:row;
+        if (id==null || id==='') throw new Error('Missing farm row identity.');
+        if (keys.has(id)) throw changingFarmPage();
+        keys.add(id);
+        records.push(row);
+    }
+}
+
 function isCompleteFarmSnapshotPage(page,offset,total) {
-    return Array.isArray(page?.rows) && page.rows.length === Math.min(FARM_SNAPSHOT_PAGE_SIZE,total-offset);
+    return Array.isArray(page?.rows) && (page.total==null || page.total===total) && page.rows.length === Math.min(FARM_SNAPSHOT_PAGE_SIZE,total-offset);
 }
 
 function captureBloomscapesFarmPageOwner(farm,signal) {
@@ -149,6 +180,7 @@ async function readBloomscapesFarmPage(table,query,count,signal,background,farm)
     }
 }
 
+/** @param {Error} error Transport failure. @returns {boolean} Whether the active farm read may retry. */
 function isRetryableFarmReadTransport(error) {
     if (error?.name === 'AbortError' || [401,403].includes(Number(error?.status))) return false;
     return error?.code === 'TRANSPORT_TIMEOUT' || (!Number(error?.status) && /failed to fetch|networkerror|load failed/i.test(error?.message || ''));

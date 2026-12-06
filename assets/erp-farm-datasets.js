@@ -402,22 +402,6 @@ async function readFullFarmSchedule(port, farm, { signal, refresh = false } = {}
     return flight.promise;
 }
 
-function replaceFarmGroup(rows, farm, group, confirmedRows) {
-    const active = new Map(rows?.filter(row => !row.retired_at && row.sched_planned_qty > 0 && row.planting_group_uid === group)
-        .map(row => [row.sched_line_id, row]));
-    const replacement = new Map(confirmedRows.map(row => [row.sched_line_id, row]));
-    const omitted = [...active.values()].filter(row => !replacement.has(row.sched_line_id));
-    const total = confirmedRows.reduce((sum, row) => sum + row.sched_planned_qty, 0);
-    if (!group || !rows || !replacement.size || replacement.size !== confirmedRows.length || omitted.length > 1
-        || omitted.some(row => !['UNSPLIT', 'OPEN_BALANCE'].includes(row.row_split_role))
-        || confirmedRows.some(row => row.warehouseid !== farm || row.planting_group_uid !== group || !active.has(row.sched_line_id)
-            || row.row_split_role !== active.get(row.sched_line_id).row_split_role || row.retired_at
-            || !(row.sched_planned_qty > 0) || row.group_planned_qty !== total)) {
-        throw new Error('Confirmed rows do not match the cached schedule planting group.');
-    }
-    return rows.flatMap(row => active.has(row.sched_line_id) ? replacement.get(row.sched_line_id) ?? [] : row);
-}
-
 function updateFullFarmSchedule(port, farm, group, confirmedRows, visibleRows) {
     const scope = requireFarmScope(port, farm);
     const entry = farmSnapshots.get(JSON.stringify([scope, farm]));
@@ -439,6 +423,19 @@ function readReconcileIssues(port, { warehouseId, status = 'OPEN', ...options } 
     return readStagingSchedulePage(port, 'gnc_00_core_schedule_reconcile_issues', {
         ...options, warehouseid: warehouseId, issue_status: status,
     });
+}
+
+async function executePlanting(call, port, args, options) {
+    const scope = requireFarmScope(port, args.p_farm, options?.signal);
+    const receipt = await call(args, options);
+    if (requireFarmScope(port, args.p_farm) !== scope) throw new Error('Planting account changed.');
+    verifyPlantingResponse(receipt, args);
+    if (receipt.preview || args.p_command === 'plant_context') return receipt;
+    const entry = farmSnapshots.get(JSON.stringify([scope, args.p_farm]));
+    const rows = entry?.snapshot?.rows;
+    const line = rows?.find(row => row.schedule_row_id === receipt.row && row.sched_line_id === receipt.line);
+    if (line) Object.assign(line,args.p_command==='plant_source'?plantingSourceFields(line,receipt):plantingRollup(receipt));
+    return receipt;
 }
 
 function retainConfirmedAssignments(port, args, receipt) {
@@ -495,8 +492,10 @@ function createProdScheduleApi(port) {
     const read = (relation, options) => readStagingSchedulePage(port, relation, options);
     const rpc = (name, required, optional) => bindStagingScheduleRpc(port, name, required, optional);
     const planting = rpc('staging_planting_ops_v1', ['p_farm', 'p_command'],
-        ['p_block', 'p_after', 'p_lines', 'p_stage', 'p_client_op_id', 'p_items', 'p_line', 'p_type', 'p_expected_type']);
+        ['p_block', 'p_after', 'p_lines', 'p_stage', 'p_client_op_id', 'p_items', 'p_line', 'p_type', 'p_expected_type',
+            'p_row', 'p_item', 'p_qty', 'p_date', 'p_location', 'p_expected_price', 'p_search']);
     return Object.freeze({
+        executePlanting: executePlanting.bind(null, planting, port),
         readSchedule: readDivisionSchedule.bind(null, port),
         readFullFarmSchedule: readFullFarmSchedule.bind(null, port),
         updateFullFarmSchedule: updateFullFarmSchedule.bind(null, port),
