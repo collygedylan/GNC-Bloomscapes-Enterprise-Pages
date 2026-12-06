@@ -112,13 +112,9 @@ function getProductionLiveSyncContext() {
     const foregroundContext = { ...context, surfaces: context.surfaces.filter(id => !id.startsWith('badge:')) };
     const describedAdapters = describeProductionLiveAdapters(registry,view,foregroundContext);
     const salesOfficeAdapters = partitionSalesOfficeLiveAdapters(describedAdapters, view, foregroundContext.surfaces);
-    const adapters = salesOfficeAdapters.foreground;
-    if (view === 'home' && (canAccessView('drive') || canAccessView('av')) && !adapters.some(adapter => adapter.id === 'core:master')) {
-        const projection = getProductionCoreLiveProjection('master', view, foregroundContext);
-        adapters.unshift(createProductionCoreLiveAdapter('master', projection, {
-            pageConcurrency: projection === 'full' ? 8 : 2,
-        }));
-    }
+    const adapters = salesOfficeAdapters.foreground.filter(adapter=>!isNativeFarmCoreAdapter(adapter)
+        && (adapter.id!=='core:master' || !nativeFarmOwnsStartupReads(view)));
+    prependHomeMasterAdapter(view, foregroundContext, adapters);
     const hasDataCohort = registry.views[view]?.kind === 'data'
         || view === 'managers' && adapters.length > 0
         || view === 'home' && adapters.length > 0;
@@ -136,6 +132,19 @@ function getProductionLiveSyncContext() {
     return observeHlOrderVerificationContext({ ...foregroundContext, progressive, previewAdapterIds, scope: context.scope, viewKey: JSON.stringify([view, foregroundContext.surfaces, productionLiveSyncNavigationGeneration, view === 'av' ? activeAVTab : null]), visible, online: navigator.onLine !== false,
         adapters:context.docksVisit ? bindDocksAdapterVisit(adapters,context.docksVisit) : adapters,
         backgroundAdapters:context.docksVisit ? bindDocksAdapterVisit(backgroundAdapters,context.docksVisit) : backgroundAdapters });
+}
+
+function isNativeFarmCoreAdapter(adapter) {
+    return adapter.id.startsWith('core:') && nativeFarmOwnsCompleteDataset(adapter.id.slice(5));
+}
+
+function prependHomeMasterAdapter(view, foregroundContext, adapters) {
+    if (view !== 'home' || nativeFarmOwnsMasterReads()
+        || (!canAccessView('drive') && !canAccessView('av')) || adapters.some(adapter => adapter.id === 'core:master')) return;
+    const projection = getProductionCoreLiveProjection('master', view, foregroundContext);
+    adapters.unshift(createProductionCoreLiveAdapter('master', projection, {
+        pageConcurrency: projection === 'full' ? 8 : 2,
+    }));
 }
 
 function unconfiguredProductionLiveContext(visible) {
@@ -194,18 +203,13 @@ function describeProductionLiveAdapters(registry,targetView,targetContext) {
 function buildProductionLiveBackgroundAdapters(context,view,adapters,foregroundContext,salesOfficeBackground) {
     const foregroundIds = new Set(adapters.map(adapter => adapter.id));
     const backgroundContext = { ...context, surfaces: context.surfaces.filter(id => id.startsWith('badge:')) };
-    const backgroundAdapters = context.pagedReportSurface ? [] : describeProductionLiveAdapters(window.AgMetricLiveSyncRegistry,'home',backgroundContext).filter(adapter => !foregroundIds.has(adapter.id));
+    const holdColdSoc = !isBloomscapesSocForeground(view);
+    const backgroundAdapters = context.pagedReportSurface ? []
+        : describeProductionLiveAdapters(window.AgMetricLiveSyncRegistry,'home',backgroundContext)
+            .filter(adapter => !foregroundIds.has(adapter.id) && !(holdColdSoc && adapter.id === 'core:soc')
+                && !isNativeFarmCoreAdapter(adapter));
     if (!context.pagedReportSurface && canViewDashboardSyncStatus()) {
-        for (const key of ['soc', 'reserves', 'cav']) {
-            const id = `core:${key}`;
-            if (missingBackgroundLiveAdapter(backgroundAdapters,foregroundIds,id)) {
-                backgroundAdapters.push(createProductionCoreLiveAdapter(key, 'browse', { pageConcurrency: 1 }));
-            }
-        }
-        const poAdapter = productionLiveSyncSideAdapters.getAdapter('side:po', foregroundContext);
-        if (poAdapter && !foregroundIds.has(poAdapter.id) && !backgroundAdapters.some(adapter => adapter.id === poAdapter.id)) {
-            backgroundAdapters.push(poAdapter);
-        }
+        appendDashboardSyncBackground(backgroundAdapters,foregroundIds,foregroundContext,holdColdSoc);
     }
     salesOfficeBackground.forEach((adapter) => {
         if (!foregroundIds.has(adapter.id) && !backgroundAdapters.some(item => item.id === adapter.id)) backgroundAdapters.push(adapter);
@@ -233,6 +237,20 @@ function buildProductionLiveBackgroundAdapters(context,view,adapters,foregroundC
         }
     }
     return backgroundAdapters;
+}
+
+function appendDashboardSyncBackground(backgroundAdapters, foregroundIds, foregroundContext, holdColdSoc) {
+    const dashboardKeys = holdColdSoc ? ['reserves', 'cav'] : ['soc', 'reserves', 'cav'];
+    for (const key of dashboardKeys) {
+        const id = `core:${key}`;
+        if (!nativeFarmOwnsCompleteDataset(key) && missingBackgroundLiveAdapter(backgroundAdapters,foregroundIds,id)) {
+            backgroundAdapters.push(createProductionCoreLiveAdapter(key, 'browse', { pageConcurrency: 1 }));
+        }
+    }
+    const poAdapter = productionLiveSyncSideAdapters.getAdapter('side:po', foregroundContext);
+    if (poAdapter && !foregroundIds.has(poAdapter.id) && !backgroundAdapters.some(adapter => adapter.id === poAdapter.id)) {
+        backgroundAdapters.push(poAdapter);
+    }
 }
 
 function missingBackgroundLiveAdapter(background,foregroundIds,id) {

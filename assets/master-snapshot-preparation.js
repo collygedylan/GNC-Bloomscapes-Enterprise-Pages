@@ -85,6 +85,31 @@ async function writeFarmSnapshotCache(key,value) {
     return result === undefined || result === 'unavailable' ? saveCacheValue(key,value) : result === true;
 }
 
+let snapshotPersistenceTail = Promise.resolve();
+
+function waitForSnapshotWriteIdle() {
+    return new Promise(resolve => {
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(resolve, {timeout:600});
+        else setTimeout(resolve, 100);
+    });
+}
+
+/** @param {Function} save One scoped durable write. @param {Function} current Account and permission fence.
+ * @returns {Promise<boolean>} Whether this write reached storage while its owner was current. */
+function queueSnapshotCacheWrite(save, current) {
+    const write = snapshotPersistenceTail.then(async () => {
+        if (!current()) return false;
+        await waitForSnapshotWriteIdle();
+        return current() ? await save() : false;
+    });
+    snapshotPersistenceTail = write.catch(error => {
+        globalThis.reportHandledRuntimeIssue?.('snapshot_cache_persist', error?.name || 'WRITE_FAILED');
+        return false;
+    });
+    return snapshotPersistenceTail;
+}
+
+/** @param {object[]} sourceRows Master inventory source rows. @param {object} options Projection, preparation and count options. @returns {Promise<object>} Prepared display snapshot and indexes. */
 async function prepareProductionMasterSnapshot(sourceRows = [], options = {}) {
     const identity = String(options.identity || getSupabaseReadIdentityScope());
     const permissionVersion = String(options.permissionVersion ?? appAccessSnapshotState.snapshot?.dataPermissionVersion ?? '');
@@ -170,6 +195,7 @@ function prepareMasterAvRow(master,masterById,context) {
     context.avOpenRows.push(item);
 }
 
+/** @param {object} prepared Prepared master snapshot. @param {boolean} rowsUnchanged Whether the live display already uses the same rows. @returns {object|undefined} Transferable inventory index maps. */
 function takePreparedMasterIndexMaps(prepared, rowsUnchanged = false) {
     if (!rowsUnchanged || !prepared?.indexMaps || prepared.indexesConsumed) return null;
     prepared.indexesConsumed = true;
@@ -193,6 +219,7 @@ async function persistCompleteDirectMasterDisplay(rows) {
     await writeProductionVerifiedSnapshot(adapter,{...read,key:'master',rawRows:rows,rowCount:rows.length},meta);
 }
 
+/** @param {object[]} rows Current direct inventory rows. @returns {Promise<object>} Verified display payload. */
 function buildDirectMasterDatasetPayload(rows) {
     void persistCompleteDirectMasterDisplay(rows);
     const formatted = formatFetchedRows(rows,DATASET_DEFINITIONS.master.sourceTable);
@@ -200,6 +227,7 @@ function buildDirectMasterDatasetPayload(rows) {
     return {data:formatted};
 }
 
+/** @returns {boolean} Whether the current farm scope has an access receipt. */
 function hasVerifiedBloomscapesFarmPermission() {
     const access = appAccessSnapshotState;
     return access.status==='ready' && !access.stale && access.snapshot?.dataPermissionVersion
@@ -209,6 +237,7 @@ function hasVerifiedBloomscapesFarmPermission() {
 
 let bloomscapesBootMasterRead;
 
+/** @returns {boolean} Whether cached inventory was applied synchronously. */
 function restoreBloomscapesBootMaster() {
     if (!canUseProductionLiveSync() || !bloomscapesFarmState.loaded || !bloomscapesFarmState.confirmed
         || !canAccessView('drive') && !canAccessView('av') || getDatasetRenderRowCount('master') > 0) return false;
@@ -236,6 +265,7 @@ async function readBloomscapesBootMaster(context) {
     }
 }
 
+/** @param {string} view Initial operational view. @returns {Promise<boolean>} Whether cached boot supplied the current view. */
 async function startBloomscapesCachedBoot(view) {
     const owner = getSupabaseReadIdentityScope();
     if (!canUseProductionLiveSync()) return;
@@ -252,6 +282,7 @@ async function startBloomscapesCachedBoot(view) {
     }
 }
 
+/** @param {object} adapter Dataset projection and display owner. @param {object} meta Scoped cache identity. @param {object} options Cache preparation options. @returns {Promise<object|null>} Prepared cached display payload when available. */
 async function readProductionDisplaySnapshot(adapter, meta, {boot = false} = {}) {
     if (!adapter.id.startsWith('core:') && !PRODUCTION_DISPLAY_CACHE_SIDE_ADAPTERS.has(adapter.id)) return null;
     const owner = getSupabaseReadIdentityScope();
@@ -302,6 +333,7 @@ async function prepareCachedMasterDisplayPayload(rows,owner,meta,boot) {
     }
 }
 
+/** @param {object} adapter Verified dataset owner. @param {object} value Verified display and source rows. @param {object} meta Scoped cache identity. @returns {Promise<boolean>|undefined} Cache receipt when eligible. */
 function writeProductionVerifiedSnapshot(adapter, value, meta) {
     if (adapter.id.startsWith('side:')) {
         const displayValue = serializeProductionSideDisplayValue(adapter, value);
@@ -314,6 +346,13 @@ function writeProductionVerifiedSnapshot(adapter, value, meta) {
         try { validateInventoryReadProjection(value, { projection: adapter.projection }); }
         catch { return; }
     }
-    return saveCacheValue(verifiedSnapshotCacheKey(meta), { format: 'verified-raw-v1', meta, rawRows: value.rawRows, rowCount: value.rowCount, sourceRowCount: value.rowCount, rowCompleteness: value.rowCompleteness || '',
-        projection: value.projection || '', fieldCoverage: value.fieldCoverage || '', columns: Array.isArray(value.columns) ? value.columns : [], verifiedAt: new Date().toISOString() });
+    const key = verifiedSnapshotCacheKey(meta);
+    const record = { format: 'verified-raw-v1', meta, rawRows: value.rawRows, rowCount: value.rowCount,
+        sourceRowCount: value.rowCount, rowCompleteness: value.rowCompleteness || '', projection: value.projection || '',
+        fieldCoverage: value.fieldCoverage || '', columns: Array.isArray(value.columns) ? value.columns : [],
+        verifiedAt: new Date().toISOString() };
+    if (!['master','soc'].includes(value.key)) return saveCacheValue(key, record);
+    const owner = getSupabaseReadIdentityScope();
+    return queueSnapshotCacheWrite(() => saveCacheValue(key, record),
+        () => owner === getSupabaseReadIdentityScope() && meta.dataPermissionVersion === getAppAccessSnapshot()?.dataPermissionVersion);
 }

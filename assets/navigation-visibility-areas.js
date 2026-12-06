@@ -129,12 +129,12 @@ const BLOOMSCAPES_BUSINESS_AREAS = Object.freeze([
     {id:'DOCKS', label:'Shipping, Traffic & Order Pulling', icon:'ph-truck', views:[
         ['docks','Docks & Order Pulling Board','docks'], ['docks-issues','Order Pulling Issues','mistake-fix'],
         ['load-maximizer','Traffic & Load Maximizer','docks'],
-        ['dock-credit-vault','Dock Credit Vault','docks'], ['suspend','Que Â· Suspend Tags','request']
+        ['dock-credit-vault','Dock Credit Vault','docks'], ['suspend','Que \u00b7 Suspend Tags','request']
     ]},
     {id:'SALES', label:'Sales & Marketing', icon:'ph-handshake', views:[
         ['sales-design','Design Studio','sales'], ['sales-flyer','Flyer Folders','sales'],
         ['sales-history','Flyer History Archive','sales'], ['sales-rep','Sales Rep Vault','sales'],
-        ['sales-archive','Inquiry PDF Vault','sales'], ['requests','Que Â· Requests','request'],
+        ['sales-archive','Inquiry PDF Vault','sales'], ['requests','Que \u00b7 Requests','request'],
         ['historical','Historical Archive','historical-requests']
     ]},
     {id:'ADMIN', label:'Management, HR & Communications', icon:'ph-users-three', views:[
@@ -318,6 +318,7 @@ function allowsBloomscapesAreaSubview(key, required = 'VIEW_ONLY') {
     return level === 'FULL_EDIT' || required === 'VIEW_ONLY' && level === 'VIEW_ONLY';
 }
 function canShowBloomscapesHomeTile(view) {
+    if (view === 'production-schedule') return false;
     if (view === 'grower-inspections') return resolveBloomscapesAreaNavigation(view) === true;
     if (!allowsSalesRepHomeTile(view)) return false;
     const personal = typeof bloomscapesPersonalRoute === 'function' ? bloomscapesPersonalRoute(view) : null;
@@ -325,7 +326,6 @@ function canShowBloomscapesHomeTile(view) {
     const preview = typeof borrowedHelpPreview === 'function' && borrowedHelpPreview();
     if (view === 'field-work-consolidation') return canViewFieldWorkConsolidation();
     if (view === 'studio') return preview ? previewShowsAreaView(preview, 'studio') : canUseBloomscapesWorkStudio();
-    if (view === 'production-schedule') return false;
     if (view === 'reports' && !preview && getActiveEvalReportsAccess().scope === 'legacy') {
         return bloomscapesRestrictedViewGrant(view) !== false && canViewManagerEvalReports2();
     }

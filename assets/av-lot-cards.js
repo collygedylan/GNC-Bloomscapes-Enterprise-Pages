@@ -203,17 +203,15 @@ function renderOpenAvInventory(container, crumb, items, term, avState) {
     const crumbText = formatAvReadySummary(bucketLabel, openRows.length);
     renderAvPhotoOutreachPanel(avState.isPartial ? [] : openRows);
     const pageKey = buildAVBrowsePageKey(`av-open|${sourceView}|${activeAvSalesBucket}|${activeAvPhotoMode}|${term}|${crumbText}`, openRows);
-    const browsePage = getClientBrowsePage('av', pageKey, openRows);
-    const pageFooter = renderClientBrowsePageFooter('av', browsePage.key, openRows.length, browsePage);
-    if (getAvPhotoMode() !== 'valid_photos' && shouldUseChunkedAVOpenRender(browsePage.rows)) {
-        renderAVOpenCardsChunked(container, crumb, browsePage.rows, sourceView, crumbText, pageFooter, {
+    if (shouldUseChunkedAVOpenRender(openRows)) {
+        renderAVOpenCardsChunked(container, crumb, openRows, sourceView, crumbText, '', {
             firstPreviewCardSync: avState.isPartial === true
         });
         return;
     }
     crumb.innerText = crumbText;
-    const renderSignature = buildRowsRenderSignature(pageKey, browsePage.rows, ['CAV_HOT_PRICE','CAV_ITEMCODE','CAV_HOT_PRICE_MATCH_KEY','AV_RESERVE_CUSTOMER_PREVIEW','AV_RESERVE_QTY_TOTAL']);
-    setContainerHtmlWithSignature(container, `${browsePage.rows.map((i, rowIndex) => generateCard(i, sourceView, 'status-teal', { rowIndex })).join('')}${pageFooter}`, `${renderSignature}:page:${browsePage.pageIndex}`);
+    const renderSignature = buildRowsRenderSignature(pageKey, openRows, ['CAV_HOT_PRICE','CAV_ITEMCODE','CAV_HOT_PRICE_MATCH_KEY','AV_RESERVE_CUSTOMER_PREVIEW','AV_RESERVE_QTY_TOTAL']);
+    setContainerHtmlWithSignature(container, `${openRows.map((i, rowIndex) => generateCard(i, sourceView, 'status-teal', { rowIndex })).join('')}`, renderSignature);
     scheduleDeferredCardPhotoHydration(container);
 }
 
@@ -224,16 +222,14 @@ function renderReserveAvInventory(container, crumb, items, term) {
         : (term.length > 0 ? `Search Results (${reserveRows.length})` : `All Reserve Locations (${reserveRows.length} items)`);
     const reserveSourceView = 'av';
     const pageKey = buildAVBrowsePageKey(`av-reserves|${reserveSourceView}|${activeAvReserveMode}|${term}|${crumbText}`, reserveRows);
-    const reserveBrowsePage = getClientBrowsePage('av', pageKey, reserveRows);
-    const reservePageFooter = renderClientBrowsePageFooter('av', reserveBrowsePage.key, reserveRows.length, reserveBrowsePage);
     renderAvPhotoOutreachPanel([]);
-    if (shouldUseChunkedAVOpenRender(reserveBrowsePage.rows)) {
-        renderAVOpenCardsChunked(container, crumb, reserveBrowsePage.rows, reserveSourceView, crumbText, reservePageFooter);
+    if (shouldUseChunkedAVOpenRender(reserveRows)) {
+        renderAVOpenCardsChunked(container, crumb, reserveRows, reserveSourceView, crumbText);
         return;
     }
     crumb.innerText = crumbText;
-    const renderSignature = buildRowsRenderSignature(pageKey, reserveBrowsePage.rows, ['ITEMCODE','LOTCODE','LOCATIONCODE','AV_RESERVE_CUSTOMER_PREVIEW','AV_RESERVE_SALESREP_PREVIEW','AV_RESERVE_ROW_COUNT','AV_RESERVE_CUSTOMER_COUNT']);
-    setContainerHtmlWithSignature(container, `${reserveBrowsePage.rows.map((item, rowIndex) => generateCard(item, reserveSourceView, 'status-teal', { rowIndex })).join('')}${reservePageFooter}`, `${renderSignature}:page:${reserveBrowsePage.pageIndex}`);
+    const renderSignature = buildRowsRenderSignature(pageKey, reserveRows, ['ITEMCODE','LOTCODE','LOCATIONCODE','AV_RESERVE_CUSTOMER_PREVIEW','AV_RESERVE_SALESREP_PREVIEW','AV_RESERVE_ROW_COUNT','AV_RESERVE_CUSTOMER_COUNT']);
+    setContainerHtmlWithSignature(container, `${reserveRows.map((item, rowIndex) => generateCard(item, reserveSourceView, 'status-teal', { rowIndex })).join('')}`, renderSignature);
     scheduleDeferredCardPhotoHydration(container);
 }
 

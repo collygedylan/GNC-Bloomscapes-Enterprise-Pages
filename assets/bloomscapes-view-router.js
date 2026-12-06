@@ -42,6 +42,7 @@ function renderViewContent(viewId, forceReset = false, forceRender = false, sync
     syncGlobalHeaderChrome({reason:syncHeader ? 'view-switch:'+viewId : 'view-content-ready',force:syncHeader});
     state.initialized = true;
     state.dirty = false;
+    state.markupSignature = bloomscapesViewMarkupSignature(viewId);
     scheduleIosPhoneTaskStyleModuleFlowCleanup(viewId, `render:${viewId}`, { resetScroll: false });
     recordInternalPerfDuration('viewRenderDurations', renderStartedAt, viewId || 'unknown');
     reportPerformanceHealthEvent('view_render', 'rendering', getAdaptivePerfElapsedMs(renderStartedAt), { reason: viewId || 'unknown' });
@@ -96,6 +97,7 @@ function releaseBloomscapesInactiveList(viewId) {
     const root = dispatch ? getViewElementById(viewId) : document.getElementById(hosts[viewId] || '');
     if (!root?.firstChild || !nativeAuthSessionActive) return;
     if (viewId==='docks' && getContainerRenderSignature(root)) return;
+    if (!dispatch && hasCurrentBloomscapesViewMarkup(viewId,ensureViewRenderState(viewId))) return;
     if (!dispatch && root.querySelector('form,textarea,input:not([type="checkbox"]):not([type="hidden"]),[contenteditable="true"]')) return;
     if (viewId==='request' && !['suspend-tag','pending'].includes(activeReqTab)) return;
     if (!dispatch && !isDatasetLoaded('master','full')) return;

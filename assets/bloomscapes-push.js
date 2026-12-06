@@ -1,5 +1,5 @@
 function radioEnrollmentInactive(signal) {
-    return signal?.aborted || document.visibilityState === 'hidden';
+    return signal?.aborted || navigator.onLine === false || !isPushSupported() || document.visibilityState === 'hidden';
 }
 
 /** @param {object} options Gesture and cancellation options. @returns {Promise<boolean>} Confirmed registration. */

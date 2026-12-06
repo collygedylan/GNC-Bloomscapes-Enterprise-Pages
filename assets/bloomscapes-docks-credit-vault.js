@@ -2,6 +2,7 @@
 const dockCreditVaultStates = new WeakMap();
 const dockCreditPageSize = 30;
 
+/** @param {HTMLElement} container Dock workspace host. @returns {void} */
 function mountBloomscapesDockCreditVault(container) {
     if (!container || !nativeAuthSessionActive) return;
     const panel = document.createElement('section');
@@ -13,7 +14,7 @@ function mountBloomscapesDockCreditVault(container) {
         + '<button class="sales-card-action" type="button" data-vault-action="hotspots" hidden>Credit hotspots</button></form>'
         + '<p role="status"></p><div data-vault-results class="space-y-2"></div><div data-vault-end></div>';
     const state = {panel,scope:{identity:getSupabaseReadIdentityScope(),farm:getBloomscapesFarm()},
-        mode:'customers',customer:null,consignee:null,offset:0,search:'',turn:0,rows:[],pending:new Set()};
+        mode:'customers',customer:null,consignee:null,search:'',turn:0,rows:[],pending:new Set()};
     dockCreditVaultStates.set(panel,state);
     panel.addEventListener('click',event => handleDockCreditVaultClick(state,event));
     panel.addEventListener('submit',event => {
@@ -35,30 +36,41 @@ function dockCreditVaultStatus(state, message) {
     state.panel.querySelector('[role="status"]').textContent=message;
 }
 
-async function loadDockCreditVault(state,refresh=false,append=false) {
+async function collectDockCreditVault(state, turn, refresh) {
+    const rows = [];
+    let offset = 0;
+    for (;;) {
+        const receipt = await readBloomscapesDockCreditVault(state.scope,{...state,offset},refresh && !offset);
+        if (!dockCreditVaultCurrent(state) || turn !== state.turn) return null;
+        rows.push(...receipt.rows || []);
+        if (!receipt.has_more) return {...receipt,rows};
+        if (!receipt.rows?.length) throw new Error('Dock Order Vault returned an incomplete list.');
+        offset += dockCreditPageSize;
+    }
+}
+
+async function loadDockCreditVault(state,refresh=false) {
     if (!dockCreditVaultCurrent(state)) return;
-    const sentinel=state.panel.querySelector('[data-vault-end]');
-    observeContinuousListEnd(sentinel,null);
-    sentinel.replaceChildren();
-    if (!append) state.offset=0;
+    const retryHost=state.panel.querySelector('[data-vault-end]');
+    retryHost.replaceChildren();
     const turn=++state.turn;
     dockCreditVaultStatus(state,'Loading…');
     paintDockCreditVaultBreadcrumb(state);
     try {
         const receipt=state.mode==='hotspots' ? await readBloomscapesDockCreditHotspots(state.scope,refresh)
-            : await readBloomscapesDockCreditVault(state.scope,state,refresh);
-        if (!dockCreditVaultCurrent(state) || turn!==state.turn) return;
+            : await collectDockCreditVault(state,turn,refresh);
+        if (!receipt || !dockCreditVaultCurrent(state) || turn!==state.turn) return;
         dockCreditVaultStatus(state,'');
         state.receipt=receipt;
-        state.rows=append ? [...state.rows,...receipt.rows || []] : receipt.rows || [];
+        state.rows=receipt.rows || [];
         state.panel.querySelector('[data-vault-action="hotspots"]').hidden=receipt.can_review_credit===false;
-        paintDockCreditVaultResults(state,receipt,append);
+        paintDockCreditVaultResults(state,receipt);
     } catch (error) {
         if (!dockCreditVaultCurrent(state) || turn!==state.turn) return;
         dockCreditVaultStatus(state,error.message);
         const retry=dockCreditVaultButton('retry','Retry');
-        retry.addEventListener('click',()=>void loadDockCreditVault(state,refresh,append));
-        sentinel.replaceChildren(retry);
+        retry.addEventListener('click',()=>void loadDockCreditVault(state,refresh));
+        retryHost.replaceChildren(retry);
     }
 }
 
@@ -81,24 +93,15 @@ function dockCreditVaultButton(action,label,id) {
     return button;
 }
 
-function paintDockCreditVaultResults(state,receipt,append) {
+function paintDockCreditVaultResults(state,receipt) {
     const host=state.panel.querySelector('[data-vault-results]');
-    const sentinel=state.panel.querySelector('[data-vault-end]');
     if (state.mode==='hotspots') {
         paintDockCreditHotspots(host,receipt);
         return;
     }
     const render=state.mode==='lines' ? renderDockCreditVaultOrder : row => dockCreditVaultButton('folder',
         row.name+' · '+row.orders+' order lines',row.id);
-    const cards=(receipt.rows || []).map(render);
-    if (append) host.append(...cards);
-    else host.replaceChildren(...cards);
-    if (!state.rows.length) host.textContent='No Dock orders match this folder.';
-    if (receipt.has_more && cards.length) observeContinuousListEnd(sentinel,()=>{
-        if (!dockCreditVaultCurrent(state)) return;
-        state.offset+=dockCreditPageSize;
-        return loadDockCreditVault(state,false,true);
-    });
+    renderBloomscapesScrollCards(host,state.rows,render,{empty:'No Dock orders match this folder.'});
 }
 
 function renderDockCreditVaultOrder(order) {
@@ -188,7 +191,6 @@ function moveDockCreditVault(state,mode) {
     if (mode==='customers' || mode==='consignees') state.consignee=null;
     if (mode==='hotspots') state.previousMode=state.mode;
     state.mode=mode;
-    state.offset=0;
     state.search='';
     state.receipt=null;
     state.panel.querySelector('[data-vault-search] input').value='';
@@ -211,6 +213,7 @@ async function sendDockCreditVaultFeedback(state,button,id,verdict) {
     }
 }
 
+/** @returns {boolean} Whether the active Dock Vault handled Back. */
 function backBloomscapesDockCreditVault() {
     const panel=document.getElementById('view-'+getCurrentVisibleViewId())?.querySelector('[data-dock-credit-vault]');
     const state=panel && dockCreditVaultStates.get(panel);

@@ -5,25 +5,28 @@ function bloomscapesFarmSnapshotSignal(background) {
     return background ? background.signal() : window.BloomscapesBatteryGovernor.viewSignal();
 }
 
-/** @param {string} farm Farm code. @param {object} background Read lifecycle. @returns {Promise<string>} Farm snapshot revision. */
+/** @param {string} farm Farm code. @param {object} background Read lifecycle. @returns {Promise<object>} Farm and dataset revisions. */
 async function readBloomscapesFarmRevision(farm,background) {
     if (background) await background.checkpoint();
     const signal = bloomscapesFarmSnapshotSignal(background);
-    const revisionRead = getSupabaseBrowserClient().rpc('gnc_read_farm_snapshot_revision',{p_farm:farm}).abortSignal(signal);
-    const statusRead = readBloomscapesFarmPage('gnc_00_core_erp_sync_status',
-        'select=target_key,last_synced_at&farm_code=eq.'+farm+'&order=target_key.asc',false,signal,background,farm);
-    const [{data,error},status] = await Promise.all([revisionRead,statusRead]);
+    const {data,error} = await getSupabaseBrowserClient().rpc('gnc_read_farm_snapshot_revision',{p_farm:farm}).abortSignal(signal);
     if (error) throw error;
     if (data?.farm_code!==farm || typeof data.revision!=='string') throw new Error('Farm revision scope was not confirmed.');
+    if (typeof data.erp_revision === 'string') {
+        const datasets = data.dataset_revisions || null;
+        return {key:JSON.stringify([data.revision,data.erp_revision,datasets]),datasets};
+    }
+    const status = await readBloomscapesFarmPage('gnc_00_core_erp_sync_status',
+        'select=target_key,last_synced_at&farm_code=eq.'+farm+'&order=target_key.asc',false,signal,background,farm);
     if (!status) throw new Error('ERP snapshot revision was not confirmed.');
-    return JSON.stringify([data.revision,status.rows]);
+    return {key:JSON.stringify([data.revision,status.rows]),datasets:null};
 }
 
-/** @param {string} farm Farm code. @param {Function} assertCurrent Checks ownership. @param {object} background Read lifecycle. @param {Function} publishOwners Verified assignment publisher. @returns {Promise<object>} Complete stable snapshot. */
-async function readBloomscapesFarmSnapshot(farm,assertCurrent,background,publishOwners) {
+/** @param {string} farm Farm code. @param {Function} assertCurrent Checks ownership. @param {object} background Read lifecycle. @param {Function} publishOwners Verified assignment publisher. @param {object} refresh Previously published rows and current revision. @returns {Promise<object>} Complete stable snapshot. */
+async function readBloomscapesFarmSnapshot(farm,assertCurrent,background,publishOwners,refresh) {
     for (let attempt=0;attempt<3;attempt++) {
         assertCurrent();
-        try { return await readOneFarmSnapshot(farm,assertCurrent,background,publishOwners); }
+        try { return await readOneFarmSnapshot(farm,assertCurrent,background,publishOwners,refresh,attempt); }
         catch (error) {
             if (error.code!=='FARM_SNAPSHOT_REVISION_CHANGED') throw error;
             if (attempt===2) throw Object.assign(new Error('Farm snapshot changed on all three reads.'),{code:'FARM_SNAPSHOT_UNSTABLE',cause:error});
@@ -31,22 +34,32 @@ async function readBloomscapesFarmSnapshot(farm,assertCurrent,background,publish
     }
 }
 
-async function readOneFarmSnapshot(farm,assertCurrent,background,publishOwners) {
+function reusableFarmDataset(key,previous,receipt) {
+    const revision = receipt.datasets?.[key];
+    return typeof revision === 'string' && revision === previous?.datasetRevisions?.[key]
+        && (key === 'owners' ? !!previous.owners : Array.isArray(previous[key]));
+}
+
+async function readOneFarmSnapshot(farm,assertCurrent,background,publishOwners,refresh,attempt) {
     if (background) await background.checkpoint();
-    const [lastSyncRevisionAt,revision] = await Promise.all([
-        readBatteryRevisionPulse(farm,bloomscapesFarmSnapshotSignal(background)),readBloomscapesFarmRevision(farm,background)
+    const [lastSyncRevisionAt,receipt] = await Promise.all([
+        readBatteryRevisionPulse(farm,bloomscapesFarmSnapshotSignal(background)),
+        (!attempt && refresh?.receipt) || readBloomscapesFarmRevision(farm,background)
     ]);
     assertCurrent();
+    const previous = refresh?.previous;
+    const reuse = key => reusableFarmDataset(key,previous,receipt);
     const [entries,owners] = await Promise.all([
-        readBloomscapesFarmSnapshotTables(farm,assertCurrent,background),
-        readVerifiedBloomscapesFarmOwners(farm,revision,assertCurrent,background,publishOwners)
+        readBloomscapesFarmSnapshotTables(farm,assertCurrent,background,reuse),
+        reuse('owners') ? previous.owners : readVerifiedBloomscapesFarmOwners(farm,receipt.key,assertCurrent,background,publishOwners)
     ]);
     assertCurrent();
-    const confirmedRevision = await readBloomscapesFarmRevision(farm,background);
+    const confirmed = await readBloomscapesFarmRevision(farm,background);
     assertCurrent();
-    if (confirmedRevision!==revision) throw Object.assign(
+    if (confirmed.key!==receipt.key) throw Object.assign(
         new Error('Inventory was updated during the snapshot read.'),{code:'FARM_SNAPSHOT_REVISION_CHANGED'});
-    return {farm,revision,lastSyncRevisionAt,...Object.fromEntries(entries),owners};
+    return {...previous,farm,revision:receipt.key,datasetRevisions:receipt.datasets,lastSyncRevisionAt,
+        ...Object.fromEntries(entries),owners};
 }
 
 async function readVerifiedBloomscapesFarmOwners(farm,revision,assertCurrent,background,publish) {
@@ -62,15 +75,37 @@ async function readVerifiedBloomscapesFarmOwners(farm,revision,assertCurrent,bac
     return owners;
 }
 
-async function readBloomscapesFarmSnapshotTables(farm,assertCurrent,background) {
-    const contracts = getErpFarmReadContracts(farm).filter(([key])=>key!=='assigned' && key!=='defaults');
-    const read = async ([key,table,column,order])=>[key,await readBloomscapesFarmTable(table,column,order,farm,assertCurrent,undefined,background)];
+async function readBloomscapesFarmSnapshotTables(farm,assertCurrent,background,reuse) {
+    const contracts = getErpFarmReadContracts(farm).filter(([key])=>key!=='assigned' && key!=='defaults' && !reuse(key));
+    const read = async ([key,table,column,order])=>{
+        if (key==='soc' && !background?.isSpeculative?.()) await waitForBloomscapesSocWindow(assertCurrent);
+        return [key,await readBloomscapesFarmTable(table,column,order,farm,assertCurrent,undefined,background)];
+    };
+    const soc = contracts.findIndex(([key])=>key==='soc');
+    if (soc>=0 && !hasImmediateFarmSocDemand()) contracts.push(...contracts.splice(soc,1));
     const completed = [];
     for (let index=0;index<contracts.length;index++) {
         completed.push(await read(contracts[index]));
         if (index + 1 < contracts.length) await new Promise(resolve=>setTimeout(resolve,150));
     }
     return completed;
+}
+
+function hasImmediateFarmSocDemand() {
+    return typeof getCurrentVisibleViewId !== 'function' || isBloomscapesSocForeground(getCurrentVisibleViewId());
+}
+
+async function waitForBloomscapesSocWindow(assertCurrent) {
+    if (hasImmediateFarmSocDemand()) return;
+    const arrived = Date.now();
+    for (let check=0;check<32;check++) {
+        assertCurrent();
+        if (hasImmediateFarmSocDemand()) return;
+        const settled = Date.now() - Math.max(arrived,lastViewSwitchAt) >= 4000;
+        if (settled && !shouldDeferInteractiveBackgroundWork()) return;
+        await new Promise(resolve=>setTimeout(resolve,250));
+    }
+    assertCurrent();
 }
 
 /** @param {string} farm Farm code. @param {AbortSignal} signal Active scope. @param {object} background Read lifecycle. @returns {Promise<object>} Verified farm owners. */
@@ -190,6 +225,36 @@ const bloomscapesReferenceColumns = {
     ph_item_cpb:'itemcode,cpb,cpb_source',
     ph_location_beds:'locationcode,total_beds,reserved_2027_beds'
 };
+const bloomscapesCapacityReferenceKeys = Object.freeze(['ph_item_cpb','ph_location_beds']);
+
+/** @param {string[]} keys Reference relations. @param {AbortSignal} signal Active read scope. @returns {Promise<object>} Confirmed reference revisions. */
+async function readBloomscapesReferenceVersions(keys,signal) {
+    const owner = getSupabaseReadIdentityScope();
+    const permission = getAppAccessSnapshot()?.dataPermissionVersion;
+    if (!permission) return {};
+    let response;
+    try {
+        const request = [...keys].sort().map(key=>'reference:'+key);
+        response = await supabaseRpc('get_my_dataset_revisions_v1',{p_dataset_keys:request},
+            {navigationBatch:true,timeoutMs:6000,signal});
+    } catch (error) {
+        if (signal?.aborted || owner!==getSupabaseReadIdentityScope() || [401,403].includes(Number(error?.status))
+            || error?.code==='42501') throw error;
+        return {};
+    }
+    signal?.throwIfAborted();
+    if (owner!==getSupabaseReadIdentityScope() || permission!==getAppAccessSnapshot()?.dataPermissionVersion
+        || response?.permissionVersion && response.permissionVersion!==permission) {
+        throw new DOMException('Reference permission scope changed','AbortError');
+    }
+    return Object.fromEntries(keys.filter(key=>/^[a-f0-9]{32}$/.test(response?.referenceVersions?.[key] || ''))
+        .map(key=>[key,response.referenceVersions[key]]));
+}
+
+/** @param {object} cached Verified cached revision map. @param {object} versions Current revisions. @param {string} key Exact relation. @returns {boolean} Whether to reuse its rows. */
+function matchesBloomscapesReferenceVersion(cached,versions,key) {
+    return typeof versions?.[key]==='string' && versions[key]===cached?.[key];
+}
 
 async function readBloomscapesReferencePages(client,table,signal) {
     const [identity] = bloomscapesReferenceColumns[table].split(',');
@@ -204,26 +269,27 @@ async function readBloomscapesReferencePages(client,table,signal) {
     throw new Error('Reference snapshot exceeds its read limit.');
 }
 
-async function readBloomscapesScheduleSummary(client,farm,signal) {
-    const table = 'gnc_10_ph_production_schedule';
-    const [count,latest] = await Promise.all([
-        client.from(table).select('row_id',{count:'exact',head:true}).eq('farm_code',farm).abortSignal(signal),
-        client.from(table).select('import_id,imported_at,source_file_name').eq('farm_code',farm)
-            .order('imported_at',{ascending:false}).limit(1).abortSignal(signal)
-    ]);
-    if (count.error || !Number.isSafeInteger(count.count)) throw count.error || new Error('Schedule summary count unavailable.');
-    return {count:count.count,latest:bloomscapesData(latest)[0] || null};
+async function readBloomscapesCapacityReferences(client,prior,signal) {
+    const keys = bloomscapesCapacityReferenceKeys;
+    const cached = [prior?.cpb,prior?.beds];
+    const versions = await readBloomscapesReferenceVersions(keys,signal);
+    const reusable = keys.map((key,index)=>Array.isArray(cached[index]) && matchesBloomscapesReferenceVersion(prior?.versions,versions,key));
+    if (reusable.every(Boolean)) return {cpb:cached[0],beds:cached[1],versions};
+    const replies = await Promise.allSettled(keys.map((table,index)=>reusable[index] ? cached[index]
+        : readBloomscapesReferencePages(client,table,signal)));
+    const confirmed = Object.keys(versions).length ? await readBloomscapesReferenceVersions(keys,signal) : {};
+    const rows = keys.map((key,index)=>replies[index].status==='fulfilled'
+        && (!versions[key] || versions[key]===confirmed[key]) ? replies[index].value : null);
+    const accepted = Object.fromEntries(keys.filter((key,index)=>rows[index] && confirmed[key]===versions[key] && confirmed[key])
+        .map(key=>[key,confirmed[key]]));
+    return {cpb:rows[0],beds:rows[1],versions:accepted};
 }
 
-async function readBloomscapesReferenceSnapshot(farm,withCapacity) {
+/** @param {object|null} prior Previously verified capacity rows. @returns {Promise<object>} Current authorized capacity reference. */
+async function readBloomscapesReferenceSnapshot(prior=null) {
     const {client,owner} = await requireBloomscapesSession();
     const signal = AbortSignal.timeout(15000);
-    const replies = await Promise.allSettled([
-        readBloomscapesScheduleSummary(client,farm,signal),
-        withCapacity ? readBloomscapesReferencePages(client,'ph_item_cpb',signal) : null,
-        withCapacity ? readBloomscapesReferencePages(client,'ph_location_beds',signal) : null
-    ]);
+    const capacity = await readBloomscapesCapacityReferences(client,prior,signal);
     await requireBloomscapesOwner(owner);
-    const value = index=>replies[index].status === 'fulfilled' ? replies[index].value : null;
-    return {scheduleSummary:value(0),cpb:value(1),beds:value(2)};
+    return capacity;
 }

@@ -1,12 +1,85 @@
 const coldOperationalDisplayReads = new Map();
 const coldOperationalDisplayKeys = new Set(['master', 'requests', 'suspendTag', 'soc']);
+let coldLargeSourceHydration;
 
-function ensureColdOperationalHydration(viewId = '', docksVisit = null) {
-    if (!canUseProductionLiveSync() || !['home', 'drive', 'av', 'docks', 'request', 'managers', 'detail'].includes(viewId)) return;
-    const keys = ['master', 'soc', 'requests', 'suspendTag', 'warehouseAssignedItems'];
-    keys.forEach(key => { void hydrateColdSource(key, docksVisit); });
+/** @returns {boolean} Whether native Bloomscapes farm state owns the complete master. */
+function nativeFarmOwnsMasterReads() {
+    return typeof nativeAuthSessionActive !== 'undefined' && nativeAuthSessionActive
+        && typeof bloomscapesFarmState !== 'undefined'
+        && !document.documentElement.hasAttribute('data-agmetric-shadow');
 }
 
+/** @param {string} key Dataset key. @returns {boolean} Whether the native farm snapshot publishes the complete dataset. */
+function nativeFarmOwnsCompleteDataset(key) {
+    return ['master','avOpen','reserves','warehouseAssignedItems'].includes(key) && nativeFarmOwnsMasterReads();
+}
+
+/** @param {string} key Dataset published by the farm. @param {object} options Refresh and visit options.
+ * @returns {Promise<boolean>} Whether the active farm published the canonical dataset. */
+async function ensureNativeFarmDataset(key,options) {
+    const farm = getBloomscapesFarm();
+    const state = bloomscapesFarmState;
+    if (!state.confirmed || options.docksVisit?.aborted) return false;
+    if (state.busy) await state.selection;
+    else if (state.readyFarm !== farm || !getBloomscapesWarmFarm(farm)
+        || !getDatasetState(key).fullLoaded) await selectBloomscapesFarm(farm);
+    else if (options.force) await refreshBloomscapesWarmFarm(farm,null);
+    return !options.docksVisit?.aborted && state === bloomscapesFarmState && farm === state.readyFarm
+        && farm === getBloomscapesFarm() && getDatasetState(key).fullLoaded;
+}
+
+/** @param {string} viewId Active authorized view. @param {object|null} docksVisit Optional Docks read lifetime. @returns {void} Starts scoped cold reads. */
+function ensureColdOperationalHydration(viewId = '', docksVisit = null) {
+    if (!canUseProductionLiveSync() || !['home', 'drive', 'av', 'docks', 'request', 'managers', 'detail'].includes(viewId)) return;
+    const sideDatasets = ['requests','suspendTag','warehouseAssignedItems'];
+    for (const key of sideDatasets) {
+        if (!nativeFarmOwnsCompleteDataset(key)) void hydrateColdSource(key,docksVisit);
+    }
+    if (!nativeFarmOwnsStartupReads(viewId)) stageColdLargeSources(viewId, docksVisit);
+}
+
+/** @param {string} viewId Active view. @returns {boolean} Whether the native farm loader owns master startup. */
+function nativeFarmOwnsStartupReads(viewId) {
+    if (typeof nativeAuthSessionActive === 'undefined' || !nativeAuthSessionActive) return false;
+    if (viewId === 'home' || viewId === 'managers') return !bloomscapesFarmState.confirmed || bloomscapesFarmState.busy;
+    return (viewId === 'drive' || viewId === 'av') && bloomscapesFarmState.busy;
+}
+
+/** @param {string} view Active view. @returns {boolean} Whether the active surface requires SOC rows. */
+function isBloomscapesSocForeground(view) {
+    return view === 'docks' || view === 'request' && typeof activeReqTab !== 'undefined' && activeReqTab === 'suspend-tag';
+}
+
+function stageColdLargeSources(viewId, docksVisit) {
+    const owner = getSupabaseReadIdentityScope();
+    if (!owner || (coldLargeSourceHydration?.owner === owner && !coldLargeSourceHydration.docksVisit?.aborted)) return;
+    const flight = {owner, docksVisit};
+    coldLargeSourceHydration = flight;
+    const foregroundSoc = isBloomscapesSocForeground(viewId);
+    const scopedIdle = typeof nativeAuthSessionActive !== 'undefined' && nativeAuthSessionActive && !foregroundSoc;
+    const keys = foregroundSoc ? ['soc', 'master'] : scopedIdle ? ['master'] : ['master','soc'];
+    if (nativeFarmOwnsMasterReads()) keys.splice(keys.indexOf('master'),1);
+    void readColdLargeSources(flight, keys).then(() => {
+        if (scopedIdle) scheduleIdleSocHydration(owner);
+    }).finally(() => {
+        if (coldLargeSourceHydration === flight) coldLargeSourceHydration = undefined;
+    });
+}
+
+function scheduleIdleSocHydration(owner) {
+    const current = () => owner === getSupabaseReadIdentityScope() && !bloomscapesFarmState.busy;
+    if (current()) scheduleBloomscapesIdleTask('offscreen-soc',()=>hydrateColdSource('soc'),current,4500);
+}
+
+async function readColdLargeSources(flight, keys) {
+    for (const key of keys) {
+        if (flight !== coldLargeSourceHydration || flight.docksVisit?.aborted
+            || flight.owner !== getSupabaseReadIdentityScope()) return;
+        await hydrateColdSource(key, flight.docksVisit);
+    }
+}
+
+/** @param {string} key Dataset key. @param {object|null} docksVisit Optional Docks read lifetime. @returns {Promise<boolean>} Complete hydration for the active owner. */
 async function hydrateColdSource(key = '', docksVisit = null) {
     const owner = resetPendingRowPatchesForOwner();
     if (!key || docksVisit?.aborted || !canUseProductionLiveSync()) return false;
@@ -81,6 +154,7 @@ function warmColdOperationalDisplayAdapter(adapter, context) {
     return task.promise;
 }
 
+/** @returns {false|Promise<boolean[]>} Results of same-account cached display warmup. */
 function warmColdOperationalDisplay() {
     if (!canUseProductionLiveSync()) return false;
     const context = getProductionLiveSyncContext();

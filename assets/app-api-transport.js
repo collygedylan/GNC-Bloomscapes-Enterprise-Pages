@@ -32,6 +32,29 @@ async function consumeOperationalPageResponse(url, options, response, signal) {
     return {response, complete:true};
 }
 
+function isNativeReadinessEndpoint(input) {
+    const target = String(input?.url || input);
+    return target.startsWith(SUPABASE_URL + '/')
+        && /^\/rest\/v1\/(?:profiles|rpc\/get_my_app_permissions_v1)(?:\?|$)/.test(target.slice(SUPABASE_URL.length));
+}
+
+function authenticatedTransportSession(input, options) {
+    const session = readCachedNativeAuthSession();
+    const headers = new Headers(options.headers || input?.headers);
+    return session && headers.get('authorization') === 'Bearer ' + session.access_token ? session : null;
+}
+
+function fetchDirectOperationalResponse(input, options) {
+    if (!window.GncDatabase?.coalesceRead) return fetch(input, options);
+    const session = authenticatedTransportSession(input, options);
+    if (!session) return fetch(input, options);
+    const owner = () => JSON.stringify([getSupabaseReadIdentityScope(), readCachedNativeAuthSession()?.user.id,
+        nativeAuthRecoveryEpoch, getPassiveNativeReadPermissionVersion()]);
+    const captured = owner();
+    const context = {projectUrl:SUPABASE_URL, token:session.access_token, owner:captured, isCurrent:()=>captured===owner()};
+    return window.GncDatabase.coalesceRead(input, options, context, fetch);
+}
+
 async function fetchTimedTransport(url, options, timeoutMs, photoTimeout, consumeResponse) {
     let rejectAbort;
     const interrupted = new Promise((_, reject) => { rejectAbort = reject; });
@@ -41,7 +64,7 @@ async function fetchTimedTransport(url, options, timeoutMs, photoTimeout, consum
     const request = {...options, signal:deadline.signal, referrerPolicy:'no-referrer'};
     const pending = (async () => {
         const response = await (isDirectOperationalTransport(url)
-            ? fetch(url, request)
+            ? fetchDirectOperationalResponse(url, request)
             : window.GncLoginTrace?.fetch(url, request) ?? fetch(url, request));
         if (consumeResponse) return consumeResponse(response, deadline.signal);
         const result = await consumeOperationalPageResponse(url, options, response, deadline.signal);
@@ -59,6 +82,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = SUPABASE_WRITE_TI
     options = {...options, keepalive:false, method:options.method ?? url?.method, signal:options.signal ?? url?.signal};
     if (isDirectOperationalTransport(url)) options = {...options, cache:'no-store', referrerPolicy:'no-referrer'};
     if (options.signal?.aborted) throw Object.assign(new Error(`${label} cancelled.`), { code: 'REQUEST_ABORTED' });
+    if (isNativeReadinessEndpoint(url) && !authenticatedTransportSession(url, options)) throw nativeAuthReadRetryError();
     const startedView = typeof document !== 'undefined' ? document.body?.dataset?.currentView : '';
     const connection = typeof navigator !== 'undefined' ? navigator.connection : null;
     const cellular = connection?.type === 'cellular' || (!connection?.type && /^(slow-2g|2g|3g|4g|5g)$/.test(connection?.effectiveType));
@@ -80,7 +104,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = SUPABASE_WRITE_TI
         return await recoverDirectOperationalRead(url, options, send, consumeResponse);
     } catch (error) {
         if (error && typeof error === 'object') Object.assign(error, describeWatchdogRequest(url, options));
-        if (error && error.name === 'AbortError') {
+        if (error?.name === 'AbortError' && !['REQUEST_ABORTED','DATASET_READ_SCOPE_CHANGED'].includes(error.code)) {
             const leftView = !photoTimeout && startedView && startedView !== document.body?.dataset?.currentView;
             if (options.signal?.aborted || leftView || (!photoTimeout && typeof document !== 'undefined' && document.hidden)) {
                 const aborted = new Error(`${label} cancelled.`);
@@ -123,11 +147,6 @@ function createSupabaseTransportClient(sdk, url, key, readAccessToken) {
 
 async function fetchObservedSupabaseRequest(input, init) {
     const operation = describeWatchdogRequest(input, init);
-    if (operation.tableName === 'profiles' || operation.rpcName === 'get_my_app_permissions_v1') {
-        const session = readCachedNativeAuthSession();
-        const headers = new Headers(init?.headers || input?.headers);
-        if (!session || headers.get('Authorization') !== 'Bearer ' + session.access_token) throw nativeAuthReadRetryError();
-    }
     const label = operation.rpcName || operation.tableName || operation.action || 'Supabase SDK';
     try {
         const response = await fetchWithTimeout(input, init, SUPABASE_WRITE_TIMEOUT_MS, label);
@@ -196,12 +215,9 @@ function applyAppApiSessionHeaders(headers, nativeHeaders, includeSession = true
         }
 
 async function fetchAppFunctionPayload(url, request, timeoutMs, label, detached) {
-    if (detached) {
-        const response = await fetchDetachedReclassResponse(url, request, timeoutMs, label);
-        return {response, payload:await decodeAppFunctionResponse(response)};
-    }
-    return fetchWithTimeout(url, request, timeoutMs, label, async (response, signal) =>
-        ({response, payload:await decodeAppFunctionResponse(response, signal)}));
+    const decode = async (response,signal) => ({response,payload:await decodeAppFunctionResponse(response,signal)});
+    if (detached) return decode(await fetchDetachedReclassResponse(url,request,timeoutMs,label));
+    return fetchWithTimeout(url,request,timeoutMs,label,decode);
 }
 
 async function waitForReclassRecovery(body, options, scope) {
@@ -269,7 +285,6 @@ function buildAppFunctionFetchRequest(body, options, headers, detached) {
         recoverableRpcAttempt:options.preferenceAttempt === true
     };
 }
-
 async function postAppFunctionAttempt(url, body, options = {}) {
     if (!isAllowedAppHostname()) throw Object.assign(new Error('Origin not allowed'), { code: 'APP_ORIGIN_DENIED' });
     const safeOptions = (options && typeof options === 'object' && !Array.isArray(options)) ? options : {};

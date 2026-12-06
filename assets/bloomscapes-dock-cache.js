@@ -180,19 +180,6 @@ function readDockSuspendAuditTotals() {
     dockSuspendAuditCache={revision,tags,orders:socInventory,totals};
     return totals;
 }
-/** Return the maximum number of groups to show for a dock browse level. @param {string} key @returns {number|undefined} */
-function dockBrowsePageLimit(key) {
-    return {'docks-main':4,'docks-stops':16,'docks-stop-items':8}[key];
-}
-/** Identify the selected dock page by its level, farm, label and search.
- * @param {string} key
- * @param {string} label
- * @param {string} search
- * @returns {string}
- */
-function dockBrowsePageKey(key,label,search) {
-    return [key,label,getBloomscapesFarm(),search].join('|');
-}
 /** Resolve the dock rows visible in the current farm's display snapshot. @returns {Array} */
 function getBloomscapesDockBrowseSource() {
     const snapshot = dockIssueDataLoaded ? getDockResolvedState() : {
@@ -209,13 +196,7 @@ function expectedDockPageGroups() {
     const selected=normalizeDockViewDockKey(selectedDockNum);
     const groups=root ? rows.map(row=>normalizeDockViewDockKey(row.DOCK_NUM))
         : rows.filter(row=>normalizeDockViewDockKey(row.DOCK_NUM)===selected).map(row=>normalizeDockViewStopKey(row.STOPNUMBER));
-    const ids=new Set(groups);
-    const key=root ? 'docks-main' : 'docks-stops';
-    const limit=dockBrowsePageLimit(key);
-    if (ids.size<=limit) return ids;
-    const label=root ? 'Select a Dock' : formatDockViewDockLabel(selectedDockNum);
-    const sorted=[...ids].sort((a,b)=>root ? sortBloomscapesDockLabels(a,b) : sortBloomscapesDockLabels(b,a));
-    return new Set(getClientBrowsePage('docks',dockBrowsePageKey(key,label,''),sorted,limit).rows);
+    return new Set(groups);
 }
 /** Compare the visible Suspend cards with their source and hierarchy totals. @returns {object} */
 function getDocksSuspendSyncAudit() {

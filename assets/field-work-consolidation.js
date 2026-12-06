@@ -150,7 +150,7 @@ function paintConsolidationBrowseWindow(list,state,options,groups,key) {
     const render = entry => renderFieldWorkConsolidationChoice(entry,index.get(entry),groups,state);
     if (!renderInventoryCardWindow(list,options,render,{view:'production',
         signature:getDriveListSignature(options,'consolidation',key),estimatedHeight:80,progressive:true})) {
-        list.innerHTML = options.slice(0,50).map(render).join('');
+        list.innerHTML = options.map(render).join('');
     }
 }
 
@@ -165,10 +165,6 @@ function dispatchFieldWorkConsolidation(state,event) {
     if (action==='back') return backFieldWorkConsolidation(state.frame);
     if (action==='pick') return chooseFieldWorkConsolidationItem(state,state.choices[Number(button.dataset.pick)]);
     if (action==='year') return void selectFieldWorkConsolidationYear(state,button.dataset.year);
-    if (action==='more') {
-        state.showAll = true;
-        return paintFieldWorkConsolidationYear(state);
-    }
     state.split = action==='split' || (action!=='all' && state.split);
     paintFieldWorkConsolidationPicker(state);
 }
@@ -200,7 +196,6 @@ async function selectFieldWorkConsolidationYear(state,year) {
     state.group = state.item.years.get(year);
     state.data = null;
     state.error = '';
-    state.showAll = false;
     for (const button of state.host.querySelectorAll('[data-year]')) button.setAttribute('aria-pressed',String(button.dataset.year===year));
     paintFieldWorkConsolidationYear(state);
     try {

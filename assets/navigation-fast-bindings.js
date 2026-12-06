@@ -1,10 +1,4 @@
-function initializeInventoryAndDetailFastPressBindings() {
-    mountBloomscapesViewportScaler();
-bindFastInvokeById('footer-menu-btn', 'toggleMenu', [], 'Menu');
-bindFastInvokeById('footer-sales-btn', 'switchView', ['sales'], 'Sales');
-bindFastInvokeById('footer-request-btn', 'switchView', ['request'], 'Que');
-bindFastInvokeById('footer-communication-btn', 'openBloomscapesComm', ['voice'], 'Push to Talk');
-    bindFastInvokeById('footer-cart-btn', 'toggleCartPanel', [], 'Bloom Picker');
+function bindWorkAreaShortcuts() {
     bindFastInvokeById('sales-open-request', 'switchView', ['request'], 'Que');
     bindFastInvokeById('sales-open-tasks', 'switchView', ['tasks'], 'Task');
     bindFastInvokeById('sales-open-bloom-orders', 'openSalesOfficeView', [], 'Sales Office');
@@ -28,6 +22,17 @@ bindFastInvokeById('footer-communication-btn', 'openBloomscapesComm', ['voice'],
     bindFastInvokeById('inventory-open-weather-hold', 'switchView', ['weather-hold'], 'Weather & Hold Risk');
     bindFastInvokeById('custom-rep-btn', 'selectCustomRequestRepFromInput', [], 'Assign custom sales rep');
     bindFastInvokeById('request-customer-next-btn', 'processCustStep', [], 'Next: Item Details');
+}
+
+/** @returns {void} Registers existing inventory and Detail shortcut bindings. */
+function initializeInventoryAndDetailFastPressBindings() {
+    mountBloomscapesViewportScaler();
+bindFastInvokeById('footer-menu-btn', 'toggleMenu', [], 'Menu');
+bindFastInvokeById('footer-sales-btn', 'switchView', ['sales'], 'Sales');
+bindFastInvokeById('footer-request-btn', 'switchView', ['request'], 'Que');
+bindFastInvokeById('footer-communication-btn', 'openBloomscapesComm', ['voice'], 'Push to Talk');
+    bindFastInvokeById('footer-cart-btn', 'toggleCartPanel', [], 'Bloom Picker');
+    bindWorkAreaShortcuts();
     document.querySelectorAll('#bottom-nav [data-footer-view]').forEach((element) => {
         const viewId = String(element.getAttribute('data-footer-view') || '').trim();
         if (!viewId) return;
@@ -58,6 +63,7 @@ bindFastInvokeById('footer-communication-btn', 'openBloomscapesComm', ['voice'],
     bindFastInvokeById('tab-move-up-card', 'setMoveUpBrowseMode', ['card'], 'CARD');
 }
 
+/** @param {Event|null} event Task filter activation. @returns {void} Dispatches the owned filter sheet. */
 function handleIosTaskFilterTriggerEvent(event = null) {
     const trigger = event?.target?.closest?.('[data-ios-task-filter-trigger]');
     if (!trigger || getCurrentVisibleViewId() !== 'tasks' || !shouldUseIosStandaloneTaskFilterSheet()) return;
@@ -85,10 +91,13 @@ function handleIosTaskFilterTriggerEvent(event = null) {
     openIosTaskFilterSheet(kind);
 }
 
+/** @param {HTMLElement} drawer Main Menu. @param {HTMLElement} overlay Its backdrop.
+ * @returns {void} Restores Menu content and refreshes its grants. */
 function prepareBloomscapesMenu(drawer, overlay) {
     if (typeof mountBloomscapesStaticBody === 'function') mountBloomscapesStaticBody('side-drawer');
     if (typeof mountBloomscapesDockDrawerLinks === 'function') mountBloomscapesDockDrawerLinks(drawer);
     if (typeof syncRoleAccessUi === 'function') syncRoleAccessUi();
+    refreshStagingDrawerGrants(drawer);
     syncGoogleScriptButton();
     void refreshBloomscapesBorrowedRoutes();
     drawer.classList.remove('hidden');

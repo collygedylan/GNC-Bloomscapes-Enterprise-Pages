@@ -186,7 +186,7 @@ function mountModuleButtonSubview(source, selector, keyFor, valueFor, { availabl
         host.hidden = !available();
         const buttons = [...source.querySelectorAll(selector)].filter(button => !button.disabled && !button.hidden);
         const entries = new Map(buttons.map(button => [keyFor(button), button]).filter(([key]) => permitted(key)));
-        const choices = [...entries].map(([key, button]) => [key, [...button.childNodes].map(node => node.textContent.trim()).filter(Boolean).join(' Â· ').replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '')]);
+        const choices = [...entries].map(([key, button]) => [key, [...button.childNodes].map(node => node.textContent.trim()).filter(Boolean).join(' · ').replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '')]);
         mountModuleSubviewDropdown(host, { choices, value: valueFor(buttons), select: key => { entries.get(key)?.click(); refresh(); } });
     };
     refresh();

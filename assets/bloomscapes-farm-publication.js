@@ -1,7 +1,8 @@
+/** @param {object} raw Complete authorized farm rows. @param {string} owner Current snapshot scope. @param {Function} assertCurrent Ownership guard. @param {Function} checkpoint Optional lifecycle guard. @param {boolean} publishEarly Publish prepared inventory ahead of other rows. @returns {Promise<object>} Prepared farm snapshot. */
 async function prepareBloomscapesFarmPublication(raw,owner,assertCurrent,checkpoint,publishEarly=true) {
     const identity = JSON.parse(getSupabaseReadIdentityScope());
     identity[identity.length-1] = raw.farm;
-    const prepared = await prepareProductionMasterSnapshot(raw.inventory,{identity:JSON.stringify(identity),assertCurrent,checkpoint,includeRawRows:false});
+    const prepared = await prepareProductionMasterSnapshot(raw.inventory,{identity:JSON.stringify(identity),assertCurrent,checkpoint,includeRawRows:false,isolatedRows:true});
     assertCurrent();
     if (checkpoint) await checkpoint();
     const inventory = prepared.payload.data;
@@ -20,7 +21,7 @@ async function prepareBloomscapesFarmPublication(raw,owner,assertCurrent,checkpo
     const driveProjection = prepareBloomscapesDriveProjection(inventory);
     const reportTabs = collectInventoryReportTabs(inventory,raw.farm,resolveMaster);
     assertCurrent();
-    return {owner,farm:raw.farm,revision:raw.revision,lastSyncRevisionAt:raw.lastSyncRevisionAt,inventory,soc,reserves,assigned,assignedMap,defaultOwnersByCode,
+    return {owner,farm:raw.farm,revision:raw.revision,datasetRevisions:raw.datasetRevisions,lastSyncRevisionAt:raw.lastSyncRevisionAt,inventory,soc,reserves,assigned,assignedMap,defaultOwnersByCode,
         cav:raw.cav,purchaseOrders:raw.purchaseOrders || [],owners:raw.owners,indexes,av:master.avOpenRows,
         socRaw,reservesRaw,driveProjection,reportTabs,loadedAt:Date.now()};
 }
@@ -34,7 +35,7 @@ function prepareBloomscapesFarmOwners(raw) {
         : formatFetchedRows(raw.assigned,'ph_inventory_row_assignments').map(normalizeWarehouseAssignedItemRow).filter(Boolean);
     return {assigned,assignedMap,defaultOwnersByCode};
 }
-
+/** @param {string} farm Farm code. @param {object} owners Verified assignments. @param {string} revision Snapshot revision. @returns {void} */
 function publishVerifiedBloomscapesOwners(farm,owners,revision) {
     if (farm!==getBloomscapesFarm()) return;
     const state = getManagerAssignedColumnState();
@@ -46,7 +47,7 @@ function publishVerifiedBloomscapesOwners(farm,owners,revision) {
     publishBloomscapesOwnerIndex(state,owners);
     state.bloomscapesOwners.receipt = {owners,revision,permission:getPassiveNativeReadPermissionVersion()};
 }
-
+/** @param {string} farm Farm code. @param {string} revision Snapshot revision. @returns {object|undefined} Matching verified assignment rows. */
 function reusableBloomscapesOwnerReceipt(farm,revision) {
     const saved = getManagerAssignedColumnState().bloomscapesOwners;
     const receipt = saved?.receipt;

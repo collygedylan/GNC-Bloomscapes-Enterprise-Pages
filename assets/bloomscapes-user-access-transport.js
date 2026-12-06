@@ -1,14 +1,27 @@
+/** @param {string} table Directory relation. @param {string} query Authorized PostgREST projection and ordering. @returns {Promise<object[]>} Directory rows. */
 function readCompanyDirectoryRelation(table,query) {
     return supabaseFetch(table,'GET',null,query);
 }
 
+/** @param {string} table Directory relation. @param {object} values Edited fields. @param {string} key Row identity column. @param {string|number|null} id Row identity. @returns {Promise<object[]>} Saved rows. */
 function saveCompanyDirectoryRecord(table,values,key,id) {
-    return id ? supabaseFetch(table,'PATCH',values,companyDirectoryRecordFilter(key,id))
-        : supabaseFetch(table,'POST',values,'');
+    return id ? mutateCompanyDirectoryRecord(table,'PATCH',values,companyDirectoryRecordFilter(key,id))
+        : mutateCompanyDirectoryRecord(table,'POST',values,'');
 }
 
+/** @param {string} table Directory relation. @param {string} key Row identity column. @param {string|number} id Row identity. @returns {Promise<object[]>} Delete response. */
 function deleteCompanyDirectoryRecord(table,key,id) {
-    return supabaseFetch(table,'DELETE',null,companyDirectoryRecordFilter(key,id));
+    return mutateCompanyDirectoryRecord(table,'DELETE',null,companyDirectoryRecordFilter(key,id));
+}
+
+async function mutateCompanyDirectoryRecord(table,method,values,query) {
+    const owner = getSupabaseReadIdentityScope();
+    invalidateCompanyDirectoryReference(table);
+    try {
+        return await supabaseFetch(table,method,values,query);
+    } finally {
+        if (owner===getSupabaseReadIdentityScope()) invalidateCompanyDirectoryReference(table);
+    }
 }
 
 function companyDirectoryRecordFilter(key,id) {

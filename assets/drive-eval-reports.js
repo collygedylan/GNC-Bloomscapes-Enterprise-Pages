@@ -307,6 +307,8 @@ function indexDriveRowFacts(row,facts) {
 function paintCachedDriveOnNavigation(view,previous) {
     if (view !== 'drive' || previous === view || !nativeAuthSessionActive || !canAccessView('drive')) return;
     if (hasConfirmedCurrentAccountRevocation()) return;
+    const host = document.getElementById('drive-content');
+    if (host?.firstElementChild && hasCurrentBloomscapesViewMarkup(view,ensureViewRenderState(view))) return;
     if (!fullInventory.length) {
         void restoreBloomscapesBootMaster();
         return;

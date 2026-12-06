@@ -8,6 +8,7 @@ function addBloomscapesFlyerControl(parent,text,action,value) {
     return parent.appendChild(button);
 }
 
+/** @param {object} state Current editor. @returns {void} */
 function setupBloomscapesFlyerRail(state) {
     const rail=state.root.querySelector('.flyer-rail');
     rail.innerHTML='<h3>Assets</h3><div class="flyer-rail-tabs" aria-label="Flyer asset tabs"></div>'
@@ -20,10 +21,7 @@ function setupBloomscapesFlyerRail(state) {
     }
     paintBloomscapesFlyerRail(state,'templates');
     const search=rail.querySelector('[data-flyer-search]');
-    search.addEventListener('input',()=>{
-        state.assetPage=0;
-        paintBloomscapesFlyerRail(state,'plants');
-    });
+    search.addEventListener('input',()=>paintBloomscapesFlyerRail(state,'plants'));
     const assets=rail.querySelector('.flyer-asset-list');
     assets.ondragstart=event=>{
         const plant=event.target.closest('[data-flyer-action=plant]');
@@ -35,6 +33,7 @@ function setupBloomscapesFlyerRail(state) {
     assets.ondragend=()=>{state.dragSource=null;};
 }
 
+/** @param {object} state Current editor. @param {string[]} choices Authorized folders. @returns {void} */
 function setBloomscapesFlyerFolderChoices(state,choices) {
     const field=state.root.querySelector('[data-flyer-folder]');
     const chosen=field.value || state.timeline.canvas.folder || state.options.folderName;
@@ -48,24 +47,26 @@ function bloomscapesFlyerPlantButtons(state,host,search) {
     const indexed=state.livePlantIndex ||= (state.livePlants ||= bloomscapesFlyerLivePlants()).map(row=>
         ({row,label:[row.text,row.itemcode,row.detail,row.location].join(' ').toLowerCase()}));
     const plants=terms.length ? indexed.filter(({label})=>terms.every(term=>label.includes(term))) : indexed;
-    const window=bloomscapesListWindow(plants,state.assetPage);
-    const visible=window.rows.map(({row})=>row);
-    state.assetPage=window.index;
+    const visible=plants.map(({row})=>row);
     state.railPlants=new Map(visible.map(row=>[row.sourceId,row]));
-    for (const row of visible) {
-        const button=addBloomscapesFlyerControl(host,row.text+' · '+row.itemcode+(row.detail?' · '+row.detail:''),'plant',row.sourceId);
-        if (row.image) {
-            const image=document.createElement('img');
-            image.src=row.image;image.loading='lazy';image.alt='';image.referrerPolicy='no-referrer';
-            button.prepend(image);
-        }
-        button.draggable=true;
-    }
-    if (!visible.length) host.textContent='No eligible evaluated plants match this search.';
-    if (window.index>0) addBloomscapesFlyerControl(host,'Previous plants','more-assets',window.index-1);
-    if (window.index+1<window.pages) addBloomscapesFlyerControl(host,'Next plants','more-assets',window.index+1);
+    renderBloomscapesScrollCards(host,visible,makeBloomscapesFlyerPlantButton,{
+        empty:'No eligible evaluated plants match this search.', estimate:65
+    });
 }
 
+function makeBloomscapesFlyerPlantButton(row) {
+    const holder=document.createDocumentFragment();
+    const button=addBloomscapesFlyerControl(holder,row.text+' · '+row.itemcode+(row.detail?' · '+row.detail:''),'plant',row.sourceId);
+    if (row.image) {
+        const image=document.createElement('img');
+        image.src=row.image;image.loading='lazy';image.alt='';image.referrerPolicy='no-referrer';
+        button.prepend(image);
+    }
+    button.draggable=true;
+    return button;
+}
+
+/** @param {object} state Current editor. @param {string} key Selected asset type. @returns {void} */
 function paintBloomscapesFlyerRail(state,key) {
     const rail=state.root.querySelector('.flyer-rail');
     const host=rail.querySelector('.flyer-asset-list');
@@ -79,6 +80,7 @@ function paintBloomscapesFlyerRail(state,key) {
     for (const [value,label] of choices) addBloomscapesFlyerControl(host,label,key==='templates'?'template':key==='badges'?'badge':'text',value);
 }
 
+/** @param {object} state Current editor. @returns {void} */
 function paintBloomscapesFlyerInspector(state) {
     const host=state.root.querySelector('.flyer-style');
     const page=state.timeline.canvas.pages[state.page];

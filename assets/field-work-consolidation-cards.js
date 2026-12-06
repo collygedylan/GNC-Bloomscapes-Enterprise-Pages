@@ -22,13 +22,11 @@ function renderFieldWorkConsolidationLot(lot,cpb) {
         +'<span>'+formatConsolidationBeds(beds)+' beds occupied</span></article>';
 }
 
-/** @param {object} group @param {object} data @param {boolean} showAll @returns {string} Ranked destination cards. */
-function renderFieldWorkConsolidationAdvice(group,data,showAll) {
+/** @param {object} group @param {object} data @returns {string} Ranked destination cards. */
+function renderFieldWorkConsolidationAdvice(group,data) {
     const {existing,fallback,winner} = rankFieldWorkConsolidation(group,data.suggestions,data.locations);
-    const featured = showAll ? fallback : [...new Set([...fallback.slice(0,6),...fallback.filter(option=>Number(option.beds.total_beds)===0)])];
     return renderConsolidationSection('Existing Item Locations',existing,winner,true)
-        +renderConsolidationSection('Open Nursery Fallback Blocks',featured,winner,false)
-        +(featured.length<fallback.length ? '<button type="button" data-consolidation-action="more">Show all '+fallback.length+' fallback options</button>' : '');
+        +renderConsolidationSection('Open Nursery Fallback Blocks',fallback,winner,false);
 }
 
 function renderConsolidationSection(title,options,winner,labelOptions) {
@@ -85,6 +83,6 @@ function paintFieldWorkConsolidationYear(state) {
     const banner = single ? '<p class="consolidation-fits">✓ ALREADY CONSOLIDATED ON '+esc(single)+' — 0 MOVES NEEDED</p>' : '';
     const lots = renderFieldWorkConsolidationLots(group,data?.cpb || getCachedFieldWorkCapacity(state.item)?.cpb);
     const progress = error ? '<p role="alert">'+esc(error)+'</p>' : '<p>Checking live bed capacity…</p>';
-    const advice = data ? (single || group.blocks.size===0 ? '' : renderFieldWorkConsolidationAdvice(group,data,state.showAll)) : progress;
+    const advice = data ? (single || group.blocks.size===0 ? '' : renderFieldWorkConsolidationAdvice(group,data)) : progress;
     state.host.querySelector('[data-consolidation-result]').innerHTML = banner+status+lots+advice;
 }

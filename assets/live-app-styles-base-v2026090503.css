@@ -62,6 +62,12 @@ body.performance-scroll-active :is(#main-scroll-area, .app-av-photo-track, #phot
                 }
             }
         }
+    @supports (content-visibility:auto) {
+    .request-av-option-full-card, .detail-av-option, .consolidation-destination, .inventory-report-card {
+        content-visibility:auto;
+        contain-intrinsic-size:auto 104px;
+    }
+}
 html, body{background:var(--bg)}
         #saved-login-switch.hidden,#login-credential-fields.hidden,#loading-spinner.hidden,#login-progress-wrap.hidden{display:none!important}
         #app-wrapper{background:#f8fbf9}

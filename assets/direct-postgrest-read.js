@@ -1,3 +1,4 @@
+/** @param {object} plan Snapshot transport plan. @param {object} options View and cancellation scope. @returns {Promise<object>} Complete staged snapshot. */
 function stageProductionCoreRows(plan,options) {
     const signal = options.docksVisit ? docksReadSignal(options.docksVisit,options.signal) : options.signal;
     return withProductionLiveSyncSignal(signal,transport=>readProductionCoreRows(plan,options,transport));
@@ -31,7 +32,7 @@ async function readProductionCoreRows({key,definition,projection,query,pageConcu
     const snapshot = key === 'master'
         ? await prepareProductionMasterSnapshot(rows, { signal, identity: preparationScope,
             permissionVersion: preparationPermission, seasonKey: preparationSeason })
-        : { rawRows: JSON.parse(JSON.stringify(rows)), payload: buildDatasetPayload(key, rows), rowCount: rows.length };
+        : { rawRows: key === 'soc' ? rows : JSON.parse(JSON.stringify(rows)), payload: buildDatasetPayload(key, rows), rowCount: rows.length };
     return { key, rawRows: snapshot.rawRows, payload: snapshot.payload, rowCount: snapshot.rowCount, projection, fieldCoverage, columns,
         rowCompleteness: 'complete',
         hlOrderInventory: key === 'master' && canUseHlOrder()

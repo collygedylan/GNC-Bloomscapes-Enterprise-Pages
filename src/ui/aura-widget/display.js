@@ -1,5 +1,5 @@
-import { acceptsAuraFollowUp, reduceAuraConversation } from "../../../services/auraConversation.js?v=AgData%20v3.1.107";
-import { make, formatQuantity } from "./primitives.js?v=AgData%20v3.1.107";
+import { acceptsAuraFollowUp, reduceAuraConversation } from "../../../services/auraConversation.js?v=AgData%20v3.1.109";
+import { make, formatQuantity } from "./primitives.js?v=AgData%20v3.1.109";
 
 function setMessage(widget, text) {
   widget.message.textContent = text;

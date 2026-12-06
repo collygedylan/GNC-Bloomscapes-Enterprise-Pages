@@ -10,16 +10,14 @@ function stagingLookupCell(row,field) {
     return '<td>' + (chips ? value.map(alias=>`<span class="schedule-alias-chip">${esc(alias)}</span>`).join('') : stagingLookupText(value)) + '</td>';
 }
 
-function paintStagingLookupPage(host,lookup,page,offset) {
+function paintStagingLookupRows(host,lookup,page) {
     host.querySelector('thead').innerHTML = '<tr>' + lookup.fields.map(([,label])=>`<th scope="col">${label}</th>`).join('')
         + '<th scope="col">Edit</th></tr>';
     host.querySelector('tbody').innerHTML = page.rows.map((row,index)=>
         '<tr>' + lookup.fields.map(([field])=>stagingLookupCell(row,field)).join('') +
         `<td><button type="button" data-staging-edit="${index}" ${row.updated_at ? '' : 'disabled'}>Edit</button></td></tr>`).join('');
-    host.querySelector('[data-staging-prev]').disabled = !offset;
-    host.querySelector('[data-staging-next]').disabled = page.nextOffset === null;
     host.querySelector('[data-staging-master-status]').textContent = page.rows.length
-        ? `Rows ${offset+1}–${offset+page.rows.length}${page.source === 'cache' ? ' · Saved page' : ''}`
+        ? `${page.rows.length} rows${page.allNetwork ? '' : ' · Saved rows'}`
         : 'No rows available.';
 }
 
@@ -30,9 +28,9 @@ function paintStagingAliases(host,page,customers) {
     const aliases = groupStagingProvisionalAliases(page.rows);
     const list = [...aliases].map(([tag,count])=>`${esc(tag)} (${count})`).join(', ');
     host.querySelector('[data-staging-alias-status]').textContent = aliases.size
-        ? 'Provisional Shorthands · ' + list + (page.nextOffset === null ? '' : ' · First page') : 'No provisional shorthands.';
+        ? 'Provisional Shorthands · ' + list : 'No provisional shorthands.';
     const select = host.querySelector('[data-staging-alias-customer]');
-    select.innerHTML = '<option value="">Choose a customer from this page</option>' + customers.map((row,index)=>
+    select.innerHTML = '<option value="">Choose a customer</option>' + customers.map((row,index)=>
         `<option value="${index}">${esc([row.customername,row.consigneename].filter(Boolean).join(' / ') || row.desigcust || row.source_key)}</option>`).join('');
     host.querySelector('[data-staging-alias-actions]').innerHTML = [...aliases].map(([tag,count])=>
         `<button type="button" data-staging-bind="${esc(tag)}">Bind ${esc(tag)} (${count})</button>`).join('');
@@ -42,22 +40,20 @@ async function loadStagingLookup(view) {
     if (!view.current()) return;
     if (view.flight || view.saving) { view.pending = true; return; }
     const lookup = view.lookups[view.tabs.selectedIndex];
-    const offset = view.offset;
     const warehouseid = Number(view.division.value);
     const request = new AbortController();
     view.flight = request;
     view.division.disabled = !lookup.division;
     try {
-        const filters = {offset,signal:request.signal,...(lookup.division && {warehouseid})};
+        const filters = {farm:warehouseid,signal:request.signal,fullList:true,...(lookup.division && {warehouseid})};
         const needsAliases = lookup === stagingCustomerLookup;
         const [page,aliases,schedule] = await Promise.all([
-            view.api.readMaster(lookup.key,filters),
-            needsAliases ? view.schedule.readProvisionalAliases(warehouseid,{signal:request.signal}) : null,
-            view.schedule.readSchedule(warehouseid,{signal:request.signal})
+            collectStagingList(options => view.api.readMaster(lookup.key,options),filters),
+            needsAliases ? collectStagingList(options => view.schedule.readProvisionalAliases(warehouseid,options),filters) : null,
+            view.schedule.readFullFarmSchedule(warehouseid,{signal:request.signal})
         ]);
         if (!view.current() || request.signal.aborted || view.pending) return;
-        paintStagingLookupPage(view.root,lookup,page,offset);
-        view.next = page.nextOffset;
+        paintStagingLookupRows(view.root,lookup,page);
         view.rows = page.rows;
         view.scheduleState = {rows:schedule.rows};
         paintStagingAliases(view.root,aliases,page.rows);
@@ -69,18 +65,13 @@ async function loadStagingLookup(view) {
     }
 }
 
-function selectStagingLookupPage(view,offset,reset = false) {
-    if (offset === null || view.saving) return;
-    view.offset = offset;
-    if (reset) {
-        view.root.querySelector('thead').replaceChildren();
-        view.root.querySelector('tbody').replaceChildren();
-        view.root.querySelector('[data-staging-alias-queue]').hidden = true;
-        view.rows = [];
-        view.status.textContent = 'Loading lookup…';
-        view.next = null;
-        view.root.querySelector('[data-staging-next]').disabled = true;
-    }
+function resetStagingLookup(view) {
+    if (view.saving) return;
+    view.root.querySelector('thead').replaceChildren();
+    view.root.querySelector('tbody').replaceChildren();
+    view.root.querySelector('[data-staging-alias-queue]').hidden = true;
+    view.rows = [];
+    view.status.textContent = 'Loading lookup…';
     void loadStagingLookup(view);
 }
 
@@ -89,7 +80,7 @@ function stagingLookupMarkup(lookups,title) {
         <div class="schedule-master-controls">
         <label>Lookup <select data-staging-tab>${lookups.map(({title})=>`<option>${title}</option>`).join('')}</select></label>
         <label>Division <select data-staging-division>${stagingMasterDivisions.map(([id,farm])=>`<option value="${id}">${farm}</option>`).join('')}</select></label>
-        <button type="button" data-staging-prev disabled>Previous</button><button type="button" data-staging-next disabled>Next</button></div>
+        </div>
         <p role="status" data-staging-master-status>Loading lookup…</p>
         <section data-staging-alias-queue hidden><p role="status" data-staging-alias-status></p>
         <label>Customer / Consignee <select data-staging-alias-customer></select></label><div data-staging-alias-actions></div></section>
@@ -134,7 +125,7 @@ function mountStagingLookupContent(root,lookups,title,lifetime) {
     root.innerHTML = stagingLookupMarkup(lookups,title);
     const details = root.firstElementChild;
     const owner = getSupabaseReadIdentityScope();
-    const view = {root,owner,lookups,offset:0,next:null,rows:[],scheduleState:{rows:[]},tabs:root.querySelector('[data-staging-tab]'),
+    const view = {root,owner,lookups,rows:[],scheduleState:{rows:[]},tabs:root.querySelector('[data-staging-tab]'),
         division:root.querySelector('[data-staging-division]'),status:root.querySelector('[data-staging-master-status]')};
     view.submit = submitStagingLookupEdit.bind(null,view);
     view.refresh = () => loadStagingLookup(view);
@@ -142,10 +133,7 @@ function mountStagingLookupContent(root,lookups,title,lifetime) {
     if (stagingMasterDivisions.some(([id])=>id===farm)) view.division.value = String(farm);
     view.current = () => !lifetime.aborted && root.isConnected && details.open
         && owner === getSupabaseReadIdentityScope() && stagingScheduleRouteGrant('prod-schedule');
-    const reset = () => selectStagingLookupPage(view,0,true);
-    view.tabs.onchange = view.division.onchange = reset;
-    root.querySelector('[data-staging-prev]').onclick = () => selectStagingLookupPage(view,Math.max(0,view.offset-100));
-    root.querySelector('[data-staging-next]').onclick = () => selectStagingLookupPage(view,view.next);
+    view.tabs.onchange = view.division.onchange = () => resetStagingLookup(view);
     root.addEventListener('click',event=>handleStagingLookupAction(view,event),{signal:lifetime});
     const stop = () => {
         view.flight?.abort();

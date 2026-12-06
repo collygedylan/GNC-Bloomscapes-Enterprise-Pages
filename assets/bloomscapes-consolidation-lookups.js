@@ -33,6 +33,7 @@ async function consolidationLookupPage(client, key, filters, offset, signal) {
     return {rows,total:result.count,identity};
 }
 
+/** @param {string} key Lookup dataset. @param {object} filters Lookup filters. @param {AbortSignal} signal Active request. @returns {Promise<object>} Verified lookup page set. */
 async function readConsolidationLookup(key, filters, signal) {
     const {client,owner} = await requireBloomscapesSession();
     const first = await consolidationLookupPage(client,key,filters,0,signal);
@@ -50,18 +51,26 @@ async function readConsolidationLookup(key, filters, signal) {
     return {rows,total:rows.length};
 }
 
+/** @param {string} key Lookup dataset. @param {object} values Edited row. @param {string|null} expected Verified row timestamp. @returns {Promise<object>} Confirmed lookup receipt. */
 async function writeConsolidationLookup(key, values, expected) {
     const {table,key:identity} = consolidationLookup(key);
     if (borrowedHelpPreview()) throw new Error('View As is read-only.');
     const {client,owner} = await requireBloomscapesSession();
-    const receipt = bloomscapesData(await client.rpc('gnc_save_consolidation_lookup', {
-        p_table:table,p_insert:!expected,p_values:values,p_expected:expected || null
-    }));
-    await requireBloomscapesOwner(owner);
-    if (receipt?.[identity] !== values[identity] || !receipt.updated_at) throw new Error('The saved row could not be verified.');
-    return receipt;
+    const scope = getSupabaseReadIdentityScope();
+    invalidateBloomscapesReferenceCapacity(table);
+    try {
+        const receipt = bloomscapesData(await client.rpc('gnc_save_consolidation_lookup', {
+            p_table:table,p_insert:!expected,p_values:values,p_expected:expected || null
+        }));
+        await requireBloomscapesOwner(owner);
+        if (receipt?.[identity] !== values[identity] || !receipt.updated_at) throw new Error('The saved row could not be verified.');
+        return receipt;
+    } finally {
+        if (scope===getSupabaseReadIdentityScope()) invalidateBloomscapesReferenceCapacity(table);
+    }
 }
 
+/** @param {string} type Grant subject type. @param {string} key Grant subject identity. @param {boolean|null} allow Requested grant. @returns {Promise<string>} Verified access setting. */
 async function runConsolidationAccessSettings(type,key,allow = null) {
     if (borrowedHelpPreview()) throw new Error('View As is read-only.');
     const {client,owner} = await requireBloomscapesSession();

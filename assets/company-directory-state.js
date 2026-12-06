@@ -1,12 +1,17 @@
 const companyDirectoryCache = window.GncCompanyDirectoryCache.create();
+const companyDirectoryReferenceFields = Object.freeze({
+    ph_company_directory_contacts:'contacts',ph_company_directory_blocks:'blocks',
+    ph_company_directory_beds:'beds',ph_company_directory_codes:'codes'
+});
 const managerCompanyDirectoryState = { owner: '', kind: 'contacts', query: '', filterValue: '', reviewOnly: false, contacts: [], blocks: [], beds: [], codes: [], loading: false, loaded: false, loadGeneration: 0, error: '', formOpen: false, editing: null };
 function getCompanyDirectoryOwner() {
     return JSON.stringify([getSupabaseReadIdentityScope(), getProductionLiveSyncContext().dataPermissionVersion || '', getManagersToolAccess().canManageCompanyDirectory]);
 }
+/** @returns {object} The current owner-scoped directory state. */
 function getCompanyDirectoryState() {
     const state = managerCompanyDirectoryState, owner = getCompanyDirectoryOwner();
     if (state.owner !== owner) {
-        Object.assign(state, { owner, query: '', filterValue: '', contacts: [], blocks: [], beds: [], codes: [], loaded: false, loading: false, error: '', formOpen: false, editing: null, refreshPending: false });
+        Object.assign(state, { owner, query: '', filterValue: '', contacts: [], blocks: [], beds: [], codes: [], loaded: false, loading: false, error: '', formOpen: false, editing: null, refreshPending: false, reference: null });
         state.loadGeneration++;
     }
     return state;
@@ -16,36 +21,102 @@ const managerCompanyDirectoryMeta = {
     blocks: { table: 'ph_company_directory_beds', title: 'Blocks & beds', columns: [['block_letter','Block'],['bed_identifier','Bed'],['capacity','Capacity']], fields: [['block_letter','Block',true],['bed_identifier','Bed identifier',true],['capacity','Bed capacity',true,'number']] },
     codes: { table: 'ph_company_directory_codes', title: 'Production plant & project codes', columns: [['code','Code'],['description','Project / plant description'],['department_reference','Department ID / name']], fields: [['code','Code',true],['description','Project / plant description',true],['department_reference','Department ID / name',false]] }
 };
+/** @param {unknown} value Directory display text. @returns {string} Escaped text for the directory view. */
 function companyDirectoryEsc(value) { return typeof esc === 'function' ? esc(value == null ? '' : String(value)) : String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+
+function companyDirectoryReferenceKey(owner) {
+    return nativeAuthSessionActive && nativeAuthProfile?.id
+        ? 'bloomscapes-directory-v1:'+JSON.stringify([SUPABASE_URL,nativeAuthProfile.id,getBloomscapesFarm(),owner]) : null;
+}
+
+function paintCompanyDirectorySnapshot(root) {
+    if (!root?.isConnected || getCurrentVisibleViewId()!=='managers' || activeHomeTab!==MANAGER_COMPANY_DIRECTORY_VIEW) return;
+    const next = document.createElement('template');
+    next.innerHTML = renderCompanyDirectoryPanel();
+    window.AgMetricStableViewDom.apply(root,next.content);
+    mountCompanyDirectoryResults(root);
+}
+
+async function loadCompanyDirectoryReference(root,state,owner,current) {
+    const key = companyDirectoryReferenceKey(owner);
+    const stored = state.reference ?? (key ? await loadCacheValue(key) : null);
+    if (!current()) return;
+    const prior = stored?.key===key
+        && Object.values(companyDirectoryReferenceFields).every(field=>Array.isArray(stored.rows?.[field])) ? stored : null;
+    if (prior && !state.loaded) {
+        Object.assign(state,prior.rows,{loaded:true,reference:prior});
+        paintCompanyDirectorySnapshot(root);
+    }
+    if (navigator.onLine===false) return;
+    const next = await refreshCompanyDirectoryReference(owner,prior,current);
+    if (!next || !current()) return;
+    const reference = {...next,key};
+    Object.assign(state,next.rows,{loaded:true,reference});
+    if (key) await saveCacheValue(key,reference);
+}
+
+async function refreshCompanyDirectoryReference(owner,prior,current) {
+    const keys = Object.keys(companyDirectoryReferenceFields);
+    const signal = AbortSignal.timeout(12000);
+    const versions = await readBloomscapesReferenceVersions(keys,signal);
+    if (!current()) return null;
+    const reusable = key=>matchesBloomscapesReferenceVersion(prior?.versions,versions,key);
+    if (keys.every(reusable)) return prior;
+    const rows = await companyDirectoryCache.refresh(owner,(table,query)=>reusable(table)
+        ? prior.rows[companyDirectoryReferenceFields[table]] : readCompanyDirectoryRelation(table,query));
+    if (!current()) return null;
+    const verified = Object.keys(versions).length ? await readBloomscapesReferenceVersions(keys,signal) : {};
+    if (keys.some(key=>versions[key] && versions[key]!==verified[key])) return null;
+    const accepted = Object.fromEntries(keys.filter(key=>versions[key] && versions[key]===verified[key])
+        .map(key=>[key,verified[key]]));
+    return {rows,versions:accepted};
+}
+
+/** @param {string} table Mutating directory relation. @returns {void} */
+function invalidateCompanyDirectoryReference(table) {
+    if (!Object.hasOwn(companyDirectoryReferenceFields,table)) return;
+    const state = getCompanyDirectoryState();
+    state.loadGeneration++;
+    state.loading = false;
+    companyDirectoryCache.clear();
+    if (!state.reference) return;
+    const versions = {...state.reference.versions};
+    delete versions[table];
+    state.reference = {...state.reference,versions};
+}
+
+function recordCompanyDirectoryLoadError(state,owner,error) {
+    if (error?.name==='AbortError') return;
+    if ([401,403].includes(Number(error?.status)) || error?.code==='42501') {
+        companyDirectoryCache.clear();
+        Object.assign(state,{contacts:[],blocks:[],beds:[],codes:[],loaded:false,formOpen:false,editing:null,reference:null});
+        const key = companyDirectoryReferenceKey(owner);
+        if (key) void saveCacheValue(key,null);
+    }
+    state.error = error?.message || 'Unable to load the company directory.';
+}
+
+/** @param {HTMLElement|null} root Visible directory panel, when mounted. @returns {Promise<void>} */
 async function loadCompanyDirectory(root) {
     const state = getCompanyDirectoryState();
-    if (!getManagersToolAccess().canManageCompanyDirectory) return;
+    if (!getManagersToolAccess().canManageCompanyDirectory || state.loading) return;
     const owner = state.owner;
-    const cached = companyDirectoryCache.peek(owner);
-    if (cached) Object.assign(state, cached, { loaded: true });
     const generation = state.loadGeneration = Number(state.loadGeneration || 0) + 1;
+    const current = ()=>generation===state.loadGeneration && owner===getCompanyDirectoryOwner()
+        && getManagersToolAccess().canManageCompanyDirectory;
     state.loading = true; state.error = '';
     if (root && !state.loaded) {
         root.innerHTML = renderCompanyDirectoryPanel();
         mountCompanyDirectoryResults(root);
     }
     try {
-        const snapshot = await companyDirectoryCache.refresh(owner, readCompanyDirectoryRelation);
-        if (generation !== state.loadGeneration || owner !== getCompanyDirectoryOwner() || !getManagersToolAccess().canManageCompanyDirectory) return;
-        Object.assign(state, snapshot, { loaded: true });
+        await loadCompanyDirectoryReference(root,state,owner,current);
     } catch (error) {
-        if (generation === state.loadGeneration && owner === getCompanyDirectoryOwner()) {
-            if ([401, 403].includes(Number(error?.status)) || error?.code === '42501') Object.assign(state, { contacts: [], blocks: [], beds: [], codes: [], loaded: false, formOpen: false, editing: null });
-            state.error = error?.message || 'Unable to load the company directory.';
-        }
+        if (current()) recordCompanyDirectoryLoadError(state,owner,error);
     } finally {
-        if (generation === state.loadGeneration && owner === getCompanyDirectoryOwner()) {
+        if (current()) {
             state.loading = false;
-            if (root?.isConnected && getCurrentVisibleViewId() === 'managers' && activeHomeTab === MANAGER_COMPANY_DIRECTORY_VIEW) {
-                const next = document.createElement('template'); next.innerHTML = renderCompanyDirectoryPanel();
-                window.AgMetricStableViewDom.apply(root, next.content);
-                mountCompanyDirectoryResults(root);
-            }
+            paintCompanyDirectorySnapshot(root);
         }
     }
 }

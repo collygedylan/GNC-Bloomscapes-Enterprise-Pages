@@ -86,7 +86,7 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.107';
+        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.109';
         const APP_SHELL_BUILD = String(window.__APP_SHELL_BUILD__ || APP_SHELL_VERSION || '').trim() || APP_SHELL_VERSION;
         const APP_SHELL_BUILD_STORAGE_KEY = 'gnc_app_shell_build_v1';
         const APP_SHELL_QUERY_PARAM = 'shellv';
@@ -6702,12 +6702,7 @@ const FORCE_VISIBLE_VIEW_REFRESH_IDS = new Set(['drive', 'av', 'reserves', 'task
                 extendMobileTextEntryStability(avInput, { skipVisibilitySettle: true });
             }
 
-            const values = getAvNoteSpecCaliperValues(normalizedPrefix);
-            const specText = normalizeAvNoteMeasurementAddition(values.spec);
-            const caliperText = normalizeAvNoteMeasurementAddition(values.caliper);
-            const labeledAdditions = [];
-            if (specText) labeledAdditions.push({ raw: specText, label: `SPEC - ${specText}` });
-            if (caliperText && shouldAvNoteIncludeCaliper(normalizedPrefix, values)) labeledAdditions.push({ raw: caliperText, label: `CALIPER - ${caliperText}` });
+            const labeledAdditions = avNoteMeasurementLabels(normalizedPrefix);
             if (!labeledAdditions.length) {
                 showToast('Nothing To Add', 'Spec and caliper are blank for this row.', true);
                 preserveAvNoteTextFocus(avInput, cursorStart, cursorEnd, { force: safeOptions.fromPressStart === true });
@@ -6715,39 +6710,15 @@ const FORCE_VISIBLE_VIEW_REFRESH_IDS = new Set(['drive', 'av', 'reserves', 'task
                 return false;
             }
 
-            let existingParts = String(avInput.value || '').split('/').map((part) => String(part || '').trim()).filter(Boolean);
-            let changed = false;
-            labeledAdditions.forEach((addition) => {
-                const rawUpper = String(addition.raw || '').trim().toUpperCase();
-                const labelUpper = String(addition.label || '').trim().toUpperCase();
-                let found = false;
-                existingParts = existingParts.map((part) => {
-                    const partUpper = String(part || '').trim().toUpperCase();
-                    if (partUpper === labelUpper) {
-                        found = true;
-                        return labelUpper;
-                    }
-                    if (rawUpper && partUpper === rawUpper) {
-                        found = true;
-                        changed = true;
-                        return labelUpper;
-                    }
-                    return partUpper;
-                });
-                if (!found) {
-                    existingParts.push(labelUpper);
-                    changed = true;
-                }
-            });
-
-            if (!changed) {
+            const updated = window.itemAvNotes.appendAvMeasurements(avInput.value,labeledAdditions);
+            if (updated === null) {
                 showToast('Already Added', 'Spec and caliper are already in AV Note.', false);
                 preserveAvNoteTextFocus(avInput, cursorStart, cursorEnd, { force: safeOptions.fromPressStart === true });
                 restoreAvNoteScrollState(scrollState);
                 return false;
             }
 
-            avInput.value = existingParts.join(' / ').toUpperCase();
+            avInput.value = updated;
             const nextCaret = String(avInput.value || '').length;
             preserveAvNoteTextFocus(avInput, nextCaret, nextCaret, { force: safeOptions.fromPressStart === true });
             if (normalizedPrefix === 'global-') filterAvNotes('global-');
@@ -6758,19 +6729,25 @@ const FORCE_VISIBLE_VIEW_REFRESH_IDS = new Set(['drive', 'av', 'reserves', 'task
                 restoreAvNoteScrollState(scrollState);
                 return false;
             }
-            const runSave = () => {
-                try {
-                    const result = saveData(false, normalizedPrefix, true);
-                    if (result && typeof result.finally === 'function') result.finally(() => restoreAvNoteScrollState(scrollState));
-                    else restoreAvNoteScrollState(scrollState);
-                } catch (error) {
-                    restoreAvNoteScrollState(scrollState);
-                    throw error;
-                }
-            };
-            runAfterShellInteractive(runSave, isIOSDevice() || safeOptions.fromPressStart ? 60 : 0);
+            runAfterShellInteractive(() => saveAppendedAvNote(normalizedPrefix,scrollState), isIOSDevice() || safeOptions.fromPressStart ? 60 : 0);
             restoreAvNoteScrollState(scrollState);
             return false;
+        }
+
+        function avNoteMeasurementLabels(prefix) {
+            const values = getAvNoteSpecCaliperValues(prefix);
+            const specText = normalizeAvNoteMeasurementAddition(values.spec);
+            const caliperText = normalizeAvNoteMeasurementAddition(values.caliper);
+            const labeledAdditions = [];
+            if (specText) labeledAdditions.push({ raw: specText, label: `SPEC - ${specText}` });
+            if (caliperText && shouldAvNoteIncludeCaliper(prefix, values)) labeledAdditions.push({ raw: caliperText, label: `CALIPER - ${caliperText}` });
+            return labeledAdditions;
+        }
+
+        async function saveAppendedAvNote(prefix,scrollState) {
+            try { await saveData(false,prefix,true); }
+            catch (error) { globalThis.reportHandledRuntimeIssue?.('appendSpecCaliperToAvNote',error); }
+            finally { restoreAvNoteScrollState(scrollState); }
         }
 
         const DETAIL_MEASUREMENT_KEYBOARD_SELECTOR = '#view-detail input[id$="-spec"], #view-detail input[id$="-caliper"], #view-detail input[id$="-match"], #not-on-inventory-panel input[id$="-spec"], #not-on-inventory-panel input[id$="-caliper"], #dock-mistake-modal input[id$="-spec"], #dock-mistake-modal input[id$="-caliper"], #docks-content input[id^="dock-detail-"][id$="-spec"], #docks-content input[id^="dock-detail-"][id$="-caliper"], #docks-content input[id^="dock-detail-"][id$="-match"]';
@@ -20516,7 +20493,7 @@ function getPhotoEntryDateMs(url = '', item = null, options = {}) {
             };
         }
 
-        let fullInventory=[]; let avOpenInventory=[]; let avHotPriceKeysInventory=[]; let lowStockInventory=[]; let socInventory=[]; let reservesInventory=[]; let customerRepMapRows=[]; let requestsInventory=[]; let requestHistoryInventory=[]; let salesCreditRequestsInventory=[]; let inventoryEditRequestInventory=[]; let optimisticRequestIds=new Set(); let optimisticCompletedRowIds=new Set(); let managerReviewInventory=[]; let moveUpInventory=[]; let salesOfficeInventory=[]; let flyerFolderInventory=[]; let flyerFolderHistoryInventory=[]; let growerScoutReportsInventory=[]; let growerScoutAssetsInventory=[]; let warehouseAssignedItemsInventory=[]; let cavInventory=[]; let cavAvBlankKeyInventory=[]; let avNotesDb=[]; let avNotesCommonNameIndex=new Map(); let avNotesItemcodeIndex=new Map(); let avNotesPlantPrefixIndex=new Map(); let avNotesCommonNameIndexVersion=-1; let avNoteFilterTimers={}; let avNoteFilterResultCache=new Map(); let avNoteRenderedKeys={}; let avNoteServerOptionsCache=new Map();
+        let fullInventory=[]; let avOpenInventory=[]; let avHotPriceKeysInventory=[]; let lowStockInventory=[]; let socInventory=[]; let reservesInventory=[]; let customerRepMapRows=[]; let requestsInventory=[]; let requestHistoryInventory=[]; let salesCreditRequestsInventory=[]; let inventoryEditRequestInventory=[]; let optimisticRequestIds=new Set(); let optimisticCompletedRowIds=new Set(); let managerReviewInventory=[]; let moveUpInventory=[]; let salesOfficeInventory=[]; let flyerFolderInventory=[]; let flyerFolderHistoryInventory=[]; let growerScoutReportsInventory=[]; let growerScoutAssetsInventory=[]; let warehouseAssignedItemsInventory=[]; let cavInventory=[]; let cavAvBlankKeyInventory=[]; let avNotesDb=[]; let avNotesCommonNameIndex=new Map(); let avNotesItemcodeIndex=new Map(); let avNotesPlantPrefixIndex=new Map(); let avNotesCommonNameIndexVersion=-1; let avNoteFilterTimers={}; let avNoteFilterResultCache=new Map(); let avNoteRenderedKeys={}; let itemAvOptionsReader=null;
 let chatConversations=[]; let chatParticipants=[]; let chatMessages=[]; let chatUsers=[]; let chatDataLoaded=false; let chatLoadPromise=null; let chatSchemaReady=null; let chatSchemaProbePromise=null; let chatSchemaWarningShown=false; let activeChatConversationId=''; let pendingChatOpenConversationId=''; let chatComposeOpen=false; let chatUserSearchTerm=''; let chatComposeTitle=''; let chatSelectedUsers=new Set(); let chatMessageDraft=''; let chatMessageSendInFlight=false; let chatLastRenderSignature=''; let chatBackgroundPollTimer=null; let chatBackgroundPollAttempt=0; let foregroundChatNotificationIds=new Set(); let foregroundDepartmentCalendarNotificationIds=new Set(); let chatVoiceRecorder=null; let chatVoiceRecorderStream=null; let chatVoiceChunks=[]; let chatVoiceRecordingStartAt=0; let chatVoiceRecordingForComposer=false; let chatVoiceRecordingActive=false; let chatVoiceUploadInFlight=false; let chatVoiceRecordMimeType=''; let chatVoiceRecordTimer=null; let chatVoiceHoldPointerId=''; let chatVoiceHoldForComposer=false; let chatVoiceHoldFinishPending=''; let chatVoiceHoldStartPromise=null;
         let masterInventoryById=new Map();
         let masterInventoryLookup = window.AgMetricQueueInventory.createIndex();
@@ -20782,6 +20759,7 @@ let managerEvalReportAssignedToFilters=new Set(); let managerEvalReport2Assigned
         window.addEventListener('input', handleConsolidatedDetailEvidenceInput, { passive: true });
 
         function invalidateAvNotesCommonNameIndex() {
+            itemAvOptionsReader?.invalidate();
             avNotesCommonNameIndexVersion = -1;
             avNotesCommonNameIndex = new Map();
             avNotesItemcodeIndex = new Map();
@@ -20853,7 +20831,7 @@ let managerEvalReportAssignedToFilters=new Set(); let managerEvalReport2Assigned
             const itemcode = normalizeAvNoteItemcode(item ? firstNonEmptyValue(item.ITEMCODE, item.itemcode, '') : '');
             const commonName = String(item ? firstNonEmptyValue(item.COMMONNAME, item.commonname, '') : itemOrCommonName || '').trim().toUpperCase();
             const key = `${itemcode}|${commonName}`;
-            const serverOptions = avNoteServerOptionsCache.get(key)?.options || [];
+            const serverOptions = getItemAvOptionsReader().peek(key);
             return Array.from(new Set([
                 ...(avNotesItemcodeIndex.get(itemcode) || []),
                 ...(avNotesPlantPrefixIndex.get(getAvNotePlantPrefix(itemcode)) || []),
@@ -20862,30 +20840,35 @@ let managerEvalReportAssignedToFilters=new Set(); let managerEvalReport2Assigned
             ].map(sanitizeAvNoteWithoutSpecCaliper).filter(Boolean))).sort((a, b) => a.localeCompare(b));
         }
 
-        function ensureItemcodeAvNoteOptions(item = null, onReady = null) {
-            const itemcode = normalizeAvNoteItemcode(firstNonEmptyValue(item && item.ITEMCODE, item && item.itemcode, ''));
-            const commonName = String(firstNonEmptyValue(item && item.COMMONNAME, item && item.commonname, '') || '').trim();
-            if (!itemcode && !commonName) return Promise.resolve([]);
-            const key = `${itemcode}|${commonName.toUpperCase()}`;
-            const cached = avNoteServerOptionsCache.get(key);
-            if (cached?.loaded) return Promise.resolve(cached.options);
-            if (cached?.promise) return cached.promise;
-            const entry = cached || { options: [], loaded: false, verified: false, promise: null };
-            entry.promise = postAppFunctionJson(APP_API_FUNCTION_URL, { action: 'av_note_options', itemcode, commonname: commonName }, { timeoutMs: 15000, label: 'AV Note options' })
-                .then((result) => {
-                    entry.options = Array.from(new Set((Array.isArray(result?.options) ? result.options : []).map(sanitizeAvNoteWithoutSpecCaliper).filter(Boolean))).slice(0, 120);
-                    entry.loaded = true;
-                    entry.verified = true;
-                    avNoteFilterResultCache = new Map();
-                    if (typeof onReady === 'function') onReady();
-                    return entry.options;
-                }).catch(() => {
-                    entry.loaded = true;
-                    entry.verified = false;
-                    return entry.options;
-                }).finally(() => { entry.promise = null; });
-            avNoteServerOptionsCache.set(key, entry);
-            return entry.promise;
+        function getItemAvOptionsReader() {
+            return itemAvOptionsReader ??= window.itemAvNotes.createItemAvNotes({
+                scope: () => nativeAuthSessionActive && nativeAuthProfile?.id && appAccessSnapshotState.snapshot?.dataPermissionVersion
+                    ? JSON.stringify([bloomscapesFarmStorageScope(bloomscapesFarmCacheOwner()),getBloomscapesFarm()]) : '',
+                revision: itemAvOptionsRevision,
+                read: loadCacheValue, save: saveCacheValue, fetch: fetchItemAvOptions,
+                changed: () => { avNoteFilterResultCache.clear(); avNoteRenderedKeys = {}; },
+                failed: error => globalThis.reportHandledRuntimeIssue?.('av_note_options',error),
+            });
+        }
+
+        function itemAvOptionsRevision() {
+            const snapshots = getBloomscapesFarmCache().snapshots;
+            const revisions = BLOOMSCAPES_FARM_SCOPES.map(farm => snapshots.get(farm)?.revision);
+            return revisions.every(Boolean) ? JSON.stringify(revisions) : '';
+        }
+
+        async function fetchItemAvOptions({itemcode,commonname}) {
+            const result = await postAppFunctionJson(APP_API_FUNCTION_URL,{action:'av_note_options',itemcode,commonname},
+                {timeoutMs:15000,label:'AV Note options',referrerPolicy:'no-referrer'});
+            if (!Array.isArray(result?.options)) throw Error('AV note options were not confirmed.');
+            return [...new Set(result.options.map(sanitizeAvNoteWithoutSpecCaliper).filter(Boolean))].slice(0,120);
+        }
+
+        function ensureItemcodeAvNoteOptions(item = null,onReady = null) {
+            const itemcode = normalizeAvNoteItemcode(firstNonEmptyValue(item?.ITEMCODE,item?.itemcode,''));
+            const commonname = String(firstNonEmptyValue(item?.COMMONNAME,item?.commonname,'') || '').trim();
+            if (!itemcode && !commonname) return Promise.resolve([]);
+            return getItemAvOptionsReader().ensure(itemcode+'|'+commonname.toUpperCase(),{itemcode,commonname},onReady);
         }
 
         function debouncedFilterAvNotes(prefix) {
@@ -21907,7 +21890,7 @@ let dockViewLevel=0; let selectedDockNum=null; let selectedDockStop=null; let pe
         let avBlanksPhotoBypassRemoteLoading = false;
         let avBlanksPhotoBypassDraftUsers = null;
         let avBlanksPhotoBypassAccessCache = null;
-        const APP_VERSION = '3.1.107';
+        const APP_VERSION = '3.1.109';
         const OUTDOOR_MODE_STORAGE_KEY = 'gnc_outdoor_mode_v1';
         let outdoorModeEnabled = false;
 

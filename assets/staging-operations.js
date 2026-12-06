@@ -49,11 +49,11 @@
   function queueChunk(host, pending) {
     pending.frame = pending.clock.requestAnimationFrame(() => continueList(host, pending));
   }
-  function hydrateFullList(host, entries, draw, { current = () => true, append = false } = {}) {
+  function hydrateFullList(host, entries, draw, { current: current2 = () => true, append = false } = {}) {
     cancelListHydration(host);
     const offset = appendChunk(host, entries, draw, 0, 80, !append);
     if (offset >= entries.length) return;
-    const pending = { clock: host.ownerDocument.defaultView, entries, draw, offset, current, frame: 0 };
+    const pending = { clock: host.ownerDocument.defaultView, entries, draw, offset, current: current2, frame: 0 };
     if (!pending.clock?.requestAnimationFrame) {
       appendChunk(host, entries, draw, offset, entries.length, false);
       return;
@@ -63,7 +63,7 @@
   }
   function deferCardLayout(card) {
     card.style.contentVisibility = "auto";
-    card.style.containIntrinsicSize = "auto 80px";
+    card.style.containIntrinsicSize = "auto 104px";
   }
 
   // src/services/staging-grower-notes.js
@@ -475,17 +475,17 @@
     return cache.pending;
   }
   function paintBadge(node, rows, active) {
-    const current = rows.filter((row) => Date.parse(row.expires_at) > Date.now());
-    const categories3 = [...new Set(current.map((row) => row.category))];
+    const current2 = rows.filter((row) => Date.parse(row.expires_at) > Date.now());
+    const categories3 = [...new Set(current2.map((row) => row.category))];
     node.replaceChildren();
     if (!categories3.length) return;
     const label = document.createElement("span");
     label.className = "app-drive-card-source-chip";
     label.textContent = "Grower: " + categories3.join(", ");
     node.append(label);
-    const deadline = Math.min(...current.map((row) => Date.parse(row.expires_at)));
+    const deadline = Math.min(...current2.map((row) => Date.parse(row.expires_at)));
     node.expiry = setTimeout(() => {
-      if (active()) paintBadge(node, current, active);
+      if (active()) paintBadge(node, current2, active);
     }, Math.min(2147483647, Math.max(1, deadline - Date.now())));
   }
   async function refreshBadge(node) {
@@ -535,6 +535,141 @@
       session.badges = null;
       refreshMountedBadges();
     });
+  }
+
+  // src/core/prod-schedule-snapshot.js
+  var verifiedScheduleFreshMs = 3e4;
+  function current(port, scope2, signal) {
+    signal?.throwIfAborted();
+    if (port.readScope() !== scope2) throw new DOMException("Schedule view changed.", "AbortError");
+  }
+  async function restore(store, key2, farm) {
+    const saved = await Promise.resolve().then(() => store.read(key2)).catch(() => null);
+    return saved?.key === key2 && saved.farm === farm && typeof saved.revision === "string" && Array.isArray(saved.rows) ? saved : null;
+  }
+  async function verifyPageSet(input2, entry, prior) {
+    const { port, scope: scope2, signal, farm, key: key2, fetchPages } = input2;
+    const result = await fetchPages(port, farm, signal, prior?.revision);
+    current(port, scope2, signal);
+    if (entry.snapshot !== prior) return entry.snapshot ?? result;
+    const { revision } = result;
+    if (result.unchanged && prior?.revision === revision) return prior;
+    if (!Array.isArray(result.rows) || !/^[0-9a-f]{32}$/.test(revision)) throw Error("Schedule snapshot was not confirmed.");
+    const snapshot = { ...result, revision, key: key2, farm };
+    entry.snapshot = snapshot;
+    void port.scheduleStore.save(key2, snapshot);
+    return snapshot;
+  }
+  function refresh(input2, entry) {
+    const { port, scope: scope2 } = input2;
+    const previous = entry.snapshot;
+    if (entry.flight?.port.readScope() === scope2) return entry.flight.promise;
+    const flight = { port };
+    entry.flight = flight;
+    flight.promise = verifyPageSet({ ...input2, signal: void 0 }, entry, previous).then((page) => {
+      if (entry.snapshot === page && page.revision) entry.freshUntil = Date.now() + verifiedScheduleFreshMs;
+      return page;
+    }).catch((error) => {
+      if (entry.flight === flight && [401, 403].includes(error.status)) {
+        entry.snapshot = null;
+        void port.scheduleStore.save(input2.key, null);
+      }
+      throw error;
+    }).finally(() => {
+      if (entry.flight === flight) entry.flight = null;
+    });
+    return flight.promise;
+  }
+  async function readDurableSchedule(input2, entry, options) {
+    const { port, scope: scope2, signal, farm, key: key2 } = input2;
+    current(port, scope2, signal);
+    if (!entry.snapshot && !options.refresh) {
+      entry.restoring ??= restore(port.scheduleStore, key2, farm).finally(() => {
+        entry.restoring = null;
+      });
+      const saved2 = await entry.restoring;
+      current(port, scope2, signal);
+      entry.snapshot ??= saved2;
+    }
+    const saved = entry.snapshot;
+    if (!options.refresh && saved?.revision && entry.freshUntil > Date.now()) return { ...saved, source: "cache" };
+    const flight = refresh(input2, entry);
+    if (!saved || options.refresh) {
+      const page = await flight;
+      current(port, scope2, signal);
+      return page;
+    }
+    void flight.then((page) => {
+      if (page !== saved && !signal?.aborted && port.readScope() === scope2) options.changed?.(page);
+    }).catch((error) => {
+      if (!signal?.aborted && port.readScope() === scope2) options.onError?.(error);
+    });
+    return { ...saved, source: "cache" };
+  }
+  function scheduleSnapshotStore() {
+    return {
+      read: (key2) => typeof loadCacheValue === "function" ? loadCacheValue(key2) : null,
+      save: (key2, value) => typeof saveCacheValue === "function" && saveCacheValue(key2, value)
+    };
+  }
+  function canUseSavedFarm(error) {
+    return ["MIXED_SCHEDULE", "TRANSPORT_TIMEOUT"].includes(error?.code) || [502, 503, 504].includes(error?.status) || !error?.status && /failed to fetch|fetch failed|network(?:error| error| connection| request)|load failed|timed? out/i.test(error?.message);
+  }
+
+  // src/core/prod-schedule-farm-read.js
+  var farmSnapshotPageSize = 6e3;
+  function invalidFarmSchedule() {
+    return Object.assign(new Error("The full schedule did not confirm the farm, revision or row identities."), { code: "MIXED_SCHEDULE" });
+  }
+  function validateFarmScope(port, scope2, signal) {
+    signal?.throwIfAborted();
+    if (!scope2 || scope2 !== port.readScope()) throw new Error("The active staging access scope changed.");
+  }
+  function readFarmScheduleKeys(keys) {
+    if (!Array.isArray(keys) || !keys.includes("warehouseid") || !keys.includes("sched_line_id") || new Set(keys).size !== keys.length || keys.some((key2) => typeof key2 !== "string" || !/^[a-z][a-z_0-9]*$/.test(key2) || Object.hasOwn(Object.prototype, key2))) {
+      throw invalidFarmSchedule();
+    }
+    return keys;
+  }
+  function unpackScheduleRow(keys, values2) {
+    if (!Array.isArray(values2) || values2.length !== keys.length) throw invalidFarmSchedule();
+    const row = {};
+    for (let index = 0; index < keys.length; index++) row[keys[index]] = values2[index];
+    return row;
+  }
+  function addScheduleRows(rows, seen, page, farm) {
+    const keys = readFarmScheduleKeys(page.row_keys);
+    for (const values2 of page.data) {
+      const row = unpackScheduleRow(keys, values2);
+      if (row.warehouseid !== farm || !row.sched_line_id || seen.has(row.sched_line_id)) throw invalidFarmSchedule();
+      const itemcode = row.shift_from_itemcode;
+      const locations = itemcode == null ? [] : page.shift_locations[itemcode];
+      if (!Array.isArray(locations)) throw invalidFarmSchedule();
+      row.shift_from_locations = locations;
+      seen.add(row.sched_line_id);
+      rows.push(row);
+    }
+  }
+  async function fetchCompleteScheduleFarm(port, relation, farm, signal, cachedRevision) {
+    const scope2 = port.readScope();
+    const rows = [];
+    const seen = /* @__PURE__ */ new Set();
+    let revision;
+    for (let offset = 0; offset != null; ) {
+      validateFarmScope(port, scope2, signal);
+      const request = { action: "staging_schedule_read", relation, warehouseid: farm, offset, full_list: true, farm_snapshot: true };
+      if (offset === 0 && /^[0-9a-f]{32}$/.test(cachedRevision)) request.if_revision = cachedRevision;
+      const page = await port.postAppFunction(request, { signal, cache: "no-store", referrerPolicy: "no-referrer", includeSession: false });
+      validateFarmScope(port, scope2, signal);
+      if (page?.ok !== true || page.farm !== farm || !/^[0-9a-f]{32}$/.test(page.revision)) throw invalidFarmSchedule();
+      if (page.unchanged === true && offset === 0 && request.if_revision === page.revision) return { unchanged: true, revision: page.revision };
+      revision ??= page.revision;
+      const next = page.next_offset;
+      if (page.offset !== offset || revision !== page.revision || !Array.isArray(page.data) || page.data.length > farmSnapshotPageSize || !page.shift_locations || typeof page.shift_locations !== "object" || next !== null && (next !== offset + farmSnapshotPageSize || page.data.length !== farmSnapshotPageSize)) throw invalidFarmSchedule();
+      addScheduleRows(rows, seen, page, farm);
+      offset = next;
+    }
+    return { rows, revision, source: "network" };
   }
 
   // src/engine/prod-schedule-formulas.js
@@ -981,6 +1116,7 @@
 
   // src/core/interco-po-api.js
   var PAGE_SIZE = 100;
+  var FULL_LIST_SIZE = 1e3;
   var REQUEST_OPTIONS = Object.freeze({ cache: "no-store", referrerPolicy: "no-referrer", includeSession: false });
   var UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
   var TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -995,7 +1131,9 @@
     "unique_id",
     "provisional",
     "issue_status",
-    "station"
+    "station",
+    "schedule_row_id",
+    "farm"
   ]);
   var INTERCO_RELATIONS = Object.freeze({
     orders: "gnc_00_core_intercompany_pos",
@@ -1010,17 +1148,17 @@
     tx: "gnc_10_ph_tx_po",
     prePost: "gnc_10_ph_pre_post_po"
   });
-  function assertPageOffset(offset) {
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1e4) {
-      throw new RangeError("The staging page offset must be between 0 and 10000.");
+  function assertPageOffset(offset, fullList) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !fullList && offset > 1e4) {
+      throw new RangeError("Invalid staging page offset.");
     }
   }
-  function responsePage(rows, offset, watermarkColumn, source) {
-    if (!Array.isArray(rows) || rows.length > PAGE_SIZE) throw new Error("Invalid staging page response.");
+  function responsePage(rows, offset, watermarkColumn, source, size) {
+    if (!Array.isArray(rows) || rows.length > size) throw new Error("Invalid staging page response.");
     return {
       rows,
       source,
-      nextOffset: rows.length === PAGE_SIZE ? offset + PAGE_SIZE : null,
+      nextOffset: rows.length === size ? offset + size : null,
       watermark: watermarkColumn ? rows.at(-1)?.[watermarkColumn] ?? null : null
     };
   }
@@ -1052,21 +1190,21 @@
     } catch {
     }
   }
-  async function readThroughCache(port, query, readRows, { signal, offset, watermarkColumn }) {
+  async function readThroughCache(port, query, readRows, { signal, offset, watermarkColumn, size = PAGE_SIZE }) {
     const scope2 = port.readScope();
     assertReadScope(port, scope2, signal);
     const cacheStorage = port.cacheStorage ?? globalThis.caches;
     const key2 = cacheRequestKey(scope2, query);
     let page;
     try {
-      page = responsePage(await readRows(), offset, watermarkColumn, "network");
+      page = responsePage(await readRows(), offset, watermarkColumn, "network", size);
     } catch (error) {
       assertReadScope(port, scope2, signal);
       if (!isTransientTransportFailure(error)) throw error;
       const cached = await readCachedPage(cacheStorage, key2);
       assertReadScope(port, scope2, signal);
       if (!Array.isArray(cached)) throw error;
-      return responsePage(cached, offset, watermarkColumn, "cache");
+      return responsePage(cached, offset, watermarkColumn, "cache", size);
     }
     assertReadScope(port, scope2, signal);
     await retainSuccessfulPage(cacheStorage, key2, page.rows);
@@ -1090,14 +1228,17 @@
     }
     return body;
   }
-  function readStagingSchedulePage(port, relation, { offset = 0, after, signal, ...filters } = {}) {
-    assertPageOffset(offset);
+  function readStagingSchedulePage(port, relation, { offset = 0, after, signal, fullList = false, ...filters } = {}) {
+    assertPageOffset(offset, fullList);
     const body = stagingPageBody(relation, filters, offset, after);
+    if (fullList) body.full_list = true;
     return readThroughCache(port, body, async () => {
       const reply = await port.postAppFunction(body, { ...REQUEST_OPTIONS, signal });
-      if (reply?.ok !== true) throw new Error("Staging app-api did not confirm the read.");
+      if (reply?.ok !== true || fullList && reply.page_size !== FULL_LIST_SIZE) {
+        throw new Error("Staging app-api did not confirm the requested page size.");
+      }
       return reply.data;
-    }, { signal, offset, watermarkColumn: "updated_at" });
+    }, { signal, offset, watermarkColumn: "updated_at", size: fullList ? FULL_LIST_SIZE : PAGE_SIZE });
   }
   function prepareCommandArgs(args, required, optional) {
     if (!args || typeof args !== "object" || Array.isArray(args)) throw new TypeError("Staging command arguments are required.");
@@ -1136,10 +1277,7 @@
     60: "gnc_60_hl_prod_schedule"
   });
   var farmSnapshots = /* @__PURE__ */ new Map();
-  var pageSize = 100;
   var farmCodes = Object.fromEntries(Object.entries(DIVISIONS).map(([id, name]) => [id, name.split("_").slice(1, 3).join("-").toUpperCase()]));
-  var lastOffset = 1e4;
-  var pagesPerBatch = 4;
   var snapshotFreshMs = 3e4;
   function assertScheduleDivision(warehouseId) {
     if (!Number.isInteger(warehouseId) || !Object.hasOwn(DIVISIONS, warehouseId)) {
@@ -1169,42 +1307,12 @@
     if (farmSnapshots.size > 8) farmSnapshots.delete(farmSnapshots.keys().next().value);
     return entry;
   }
-  function mergeFarmPage(state, page, farm) {
-    if (state.done && page.rows.length) throw new Error("The staging schedule changed during paging.");
-    if (state.source && state.source !== page.source) {
-      throw Object.assign(new Error("Only part of the staging schedule could be refreshed."), { code: "MIXED_SCHEDULE" });
-    }
-    state.source = page.source;
-    for (const row of page.rows) {
-      if (row?.warehouseid !== farm || !row.sched_line_id || state.rows.has(row.sched_line_id)) {
-        throw new Error("The staging schedule page has invalid farm or line identities.");
-      }
-      state.rows.set(row.sched_line_id, row);
-    }
-    state.done = page.nextOffset == null;
-  }
-  async function fetchFarmPages(port, farm, signal) {
-    const fetchPage = (offset) => readDivisionSchedule(port, farm, { offset, signal });
-    const state = { rows: /* @__PURE__ */ new Map(), done: false, source: "" };
-    mergeFarmPage(state, await fetchPage(0), farm);
-    for (let offset = pageSize; !state.done && offset <= lastOffset; offset += pageSize * pagesPerBatch) {
-      const offsets = Array.from({ length: pagesPerBatch }, (_, index) => offset + pageSize * index).filter((value) => value <= lastOffset);
-      const pages = await Promise.all(offsets.map(fetchPage));
-      for (const page of pages) mergeFarmPage(state, page, farm);
-    }
-    if (!state.done) throw new Error("The staging schedule exceeds the available paging range.");
-    return { rows: [...state.rows.values()], source: state.source };
-  }
-  function canUseSavedFarm(error) {
-    return ["MIXED_SCHEDULE", "TRANSPORT_TIMEOUT"].includes(error?.code) || [502, 503, 504].includes(error?.status) || !error?.status && /failed to fetch|fetch failed|network(?:error| error| connection| request)|load failed|timed? out/i.test(error?.message);
-  }
   async function refreshFarmSnapshot(port, farm, scope2, entry, flight, { signal }) {
     const previous = entry.snapshot;
     try {
-      const snapshot = await fetchFarmPages(port, farm, signal);
+      const snapshot = await fetchCompleteScheduleFarm(port, DIVISIONS[farm], farm, signal);
       if (requireFarmScope(port, farm, signal) !== scope2) throw new Error("The active staging access scope changed.");
       if (entry.flight !== flight || entry.snapshot !== previous) return entry.snapshot ?? snapshot;
-      if (snapshot.source === "cache" && previous) return { ...previous, source: "cache" };
       entry.snapshot = snapshot;
       entry.freshUntil = snapshot.source === "network" ? Date.now() + snapshotFreshMs : 0;
       return snapshot;
@@ -1220,10 +1328,13 @@
       if (entry.flight === flight) entry.flight = null;
     }
   }
-  async function readFullFarmSchedule(port, farm, { signal, refresh: refresh2 = false } = {}) {
+  async function readFullFarmSchedule(port, farm, options = {}) {
+    const { signal, refresh: refresh3 } = options;
     const scope2 = requireFarmScope(port, farm, signal);
     const entry = retainFarmEntry(JSON.stringify([scope2, farm]));
-    if (!refresh2 && entry.snapshot && Date.now() < entry.freshUntil) return { ...entry.snapshot, source: "cache" };
+    const snapshotPort = port.snapshotRead || port;
+    if (snapshotPort.scheduleStore) return readDurableSchedule({ port: snapshotPort, farm, scope: scope2, signal, key: "schedule-v109:" + scope2, fetchPages: (activePort, activeFarm, activeSignal, revision) => fetchCompleteScheduleFarm(activePort, DIVISIONS[activeFarm], activeFarm, activeSignal, revision) }, entry, options);
+    if (!refresh3 && entry.snapshot && Date.now() < entry.freshUntil) return { ...entry.snapshot, source: "cache" };
     if (entry.flight?.port === port && entry.flight.signal === signal && !signal?.aborted) return entry.flight.promise;
     const flight = { port, signal };
     entry.flight = flight;
@@ -1236,7 +1347,7 @@
     const rows = entry?.snapshot?.rows;
     const updated = replaceFarmGroup(rows, farm, group, confirmedRows);
     const visible = visibleRows && visibleRows !== rows ? replaceFarmGroup(visibleRows, farm, group, confirmedRows) : updated;
-    entry.snapshot = { ...entry.snapshot, rows: updated };
+    entry.snapshot = { ...entry.snapshot, revision: null, rows: updated };
     entry.freshUntil = Date.now() + snapshotFreshMs;
     return visible;
   }
@@ -1261,14 +1372,17 @@
     const entry = farmSnapshots.get(JSON.stringify([scope2, args.p_farm]));
     const rows = entry?.snapshot?.rows;
     const line = rows?.find((row) => row.schedule_row_id === receipt.row && row.sched_line_id === receipt.line);
-    if (line) Object.assign(line, args.p_command === "plant_source" ? plantingSourceFields(line, receipt) : plantingRollup(receipt));
+    if (line) {
+      Object.assign(line, args.p_command === "plant_source" ? plantingSourceFields(line, receipt) : plantingRollup(receipt));
+      entry.snapshot = { ...entry.snapshot, revision: null };
+    }
     return receipt;
   }
   function retainConfirmedAssignments(port, args, receipt) {
     const entry = farmSnapshots.get(JSON.stringify([port.readScope(), args.p_farm]));
     if (!entry?.snapshot) return;
     const ids = new Set(receipt.lines);
-    entry.snapshot = { ...entry.snapshot, rows: entry.snapshot.rows.map((row) => ids.has(row.sched_line_id) ? { ...row, ...confirmedRoute(row, receipt), locationcode: receipt.block } : row) };
+    entry.snapshot = { ...entry.snapshot, revision: null, rows: entry.snapshot.rows.map((row) => ids.has(row.sched_line_id) ? { ...row, ...confirmedRoute(row, receipt), locationcode: receipt.block } : row) };
   }
   function plantingOperation(call, command2, port) {
     return async (args, options) => {
@@ -1303,7 +1417,7 @@
       throw new Error("Planting type receipt does not match the submitted command.");
     }
     const entry = farmSnapshots.get(JSON.stringify([port.readScope(), args.p_farm]));
-    if (entry?.snapshot) entry.snapshot = { ...entry.snapshot, rows: entry.snapshot.rows.map((row) => row.sched_line_id === receipt.line ? {
+    if (entry?.snapshot) entry.snapshot = { ...entry.snapshot, revision: null, rows: entry.snapshot.rows.map((row) => row.sched_line_id === receipt.line ? {
       ...row,
       ...confirmedRoute(row, receipt),
       updated_at: receipt.updatedAt,
@@ -1524,6 +1638,7 @@
   var permissionLevels = new Set(PROD_SCHEDULE_LEVELS);
   var farmNames = /* @__PURE__ */ new Map([[10, "10-PH"], [20, "20-TX"], [40, "40-NC"], [60, "60-HL"]]);
   var selfPermissions;
+  var prefetchedScheduleOwner;
   function validScheduleResource(resource) {
     return typeof resource?.id === "string" && /^[a-z][a-z0-9_]{0,79}$/.test(resource.id) && typeof resource.label === "string" && resource.label.length > 0;
   }
@@ -1623,14 +1738,29 @@
     }
     return visibleProdScheduleFarms(matrix).length !== 0;
   }
-  function createProdScheduleWorkspaceApi(native, farm, current) {
+  function prefetchActiveProdSchedule(native) {
+    const farm = visibleProdScheduleFarms(cachedProdSchedulePermissions(native)).find((item) => item.label === native.farm);
+    if (!farm) return;
+    const owner = JSON.stringify([native.owner, farm.id]);
+    if (owner === prefetchedScheduleOwner) return;
+    prefetchedScheduleOwner = owner;
+    const { port } = createProdScheduleWorkspaceApi(native, farm.id, native.active);
+    void createProdScheduleApi(port).readFullFarmSchedule(farm.id).catch(() => {
+      if (prefetchedScheduleOwner === owner) prefetchedScheduleOwner = null;
+    });
+  }
+  function createProdScheduleWorkspaceApi(native, farm, current2) {
     if (!farmNames.has(farm)) throw new RangeError("Unknown Production Schedule farm.");
-    const port = {
-      readScope: () => current() ? JSON.stringify([native.owner, native.username, farm]) : "",
-      postAppFunction: (body, options) => native.send(
-        body.action === "staging_schedule_read" ? { ...body, farm } : body,
-        options
-      )
+    const owner = JSON.stringify([native.owner, native.username, farm]);
+    const postAppFunction = (body, options) => native.send(
+      body.action === "staging_schedule_read" ? { ...body, farm } : body,
+      options
+    );
+    const port = { readScope: () => current2() ? owner : "", postAppFunction };
+    port.snapshotRead = {
+      readScope: () => native.active() ? owner : "",
+      postAppFunction,
+      scheduleStore: scheduleSnapshotStore()
     };
     const schedule = createProdScheduleApi(port);
     const masters = createCropGddAndReservesApi(port);
@@ -1770,6 +1900,78 @@
     }
     const labels2 = { LD: linerDirectBadge, BR: "Planting: Bare Root / PUR", CO: "Carryover (>)" };
     return labels2[row.plantingType] ?? "Needs Type";
+  }
+
+  // services/productionScheduleSheets.js
+  function columnName(index) {
+    let number3 = Number(index);
+    if (!Number.isInteger(number3) || number3 < 1) return String(index);
+    let label = "";
+    while (number3 > 0) {
+      number3 -= 1;
+      label = String.fromCharCode(65 + number3 % 26) + label;
+      number3 = Math.floor(number3 / 26);
+    }
+    return label;
+  }
+
+  // components/managers/ProductionSchedule/render.js
+  function escapeScheduleHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    })[character]);
+  }
+
+  // src/views/production-schedule-details.js
+  function publishedScheduleFields({ values: values2, headers }) {
+    const fields4 = Array.isArray(headers) ? headers.map((header, index) => [header + " (" + columnName(index + 1) + ")", values2?.[index + 1]]) : Object.entries(values2 || {});
+    return fields4.map(([label, value]) => ({
+      label,
+      value: value == null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value)
+    }));
+  }
+  function renderPublishedScheduleDetail(parent, row, detail) {
+    const fields4 = publishedScheduleFields(detail);
+    parent.innerHTML = "<h3>" + escapeScheduleHtml(row.commonname || row.itemcode) + '</h3><label>Filter column headers<input type="search" placeholder="Filter column headers..."></label><button type="button" data-schedule-show-all aria-pressed="false">Show All Headers</button><dl class="grid gap-3 [overflow-wrap:anywhere]"></dl>';
+    const input2 = parent.querySelector("input");
+    const toggle = parent.querySelector("[data-schedule-show-all]");
+    const list2 = parent.querySelector("dl");
+    const paint2 = () => {
+      const query = input2.value.trim().toLowerCase();
+      const all = toggle.getAttribute("aria-pressed") === "true";
+      const matching = fields4.filter(({ label, value }) => label.toLowerCase().includes(query) && (all || value.trim()));
+      list2.innerHTML = matching.map(({ label, value }) => '<div><dt class="font-bold">' + escapeScheduleHtml(label) + "</dt><dd>" + escapeScheduleHtml(value || "\u2014") + "</dd></div>").join("");
+    };
+    input2.addEventListener("input", paint2);
+    toggle.addEventListener("click", () => {
+      const all = toggle.getAttribute("aria-pressed") !== "true";
+      toggle.setAttribute("aria-pressed", String(all));
+      toggle.textContent = all ? "Show Populated" : "Show All Headers";
+      paint2();
+    });
+    paint2();
+  }
+
+  // src/views/prod-schedule-workbook.js
+  async function showScheduleWorkbook(host, context, row) {
+    const alive2 = () => host.isConnected && context.current() && !context.signal?.aborted;
+    try {
+      const page = await context.schedule.readSchedule(row.warehouseid, {
+        schedLineId: row.sched_line_id,
+        schedule_row_id: row.schedule_row_id,
+        signal: context.signal
+      });
+      if (!alive2()) return;
+      const [detail] = page.rows;
+      if (page.rows.length !== 1 || detail.schedule_row_id !== row.schedule_row_id || detail.sched_line_id !== row.sched_line_id || detail.warehouseid !== row.warehouseid || !detail.workbook_source) throw new Error("Workbook row was not confirmed.");
+      renderPublishedScheduleDetail(host, row, detail.workbook_source);
+    } catch (error) {
+      if (alive2()) host.textContent = error.message || "Workbook details could not be loaded.";
+    }
   }
 
   // src/views/prod-schedule-planting-recorder.js
@@ -2242,8 +2444,8 @@
     if (unchanged) editor.dialog.close();
   }
   async function executeScheduleSave(state, values2, submit) {
-    const { current, save, editor, publish } = state;
-    if (!current() || save.disabled) return;
+    const { current: current2, save, editor, publish } = state;
+    if (!current2() || save.disabled) return;
     const key2 = JSON.stringify(values2);
     if (state.operation?.key !== key2) state.operation = { key: key2, id: crypto.randomUUID() };
     const revision = state.revision;
@@ -2251,20 +2453,20 @@
     editor.status.textContent = "Saving\u2026";
     try {
       const receipt = await submit(state.operation.id);
-      if (!current()) return;
+      if (!current2()) return;
       state.operation = null;
       publish(receipt);
       finishScheduleSave(editor, revision === state.revision);
     } catch (error) {
-      if (editor.dialog.open && current()) editor.status.textContent = error.message;
+      if (editor.dialog.open && current2()) editor.status.textContent = error.message;
     } finally {
       save.disabled = false;
     }
   }
-  function createScheduleSave(editor, current, publish) {
+  function createScheduleSave(editor, current2, publish) {
     const save = add(editor.form, "button", "Save");
     save.type = "submit";
-    const state = { editor, current, publish, save, revision: 0 };
+    const state = { editor, current: current2, publish, save, revision: 0 };
     editor.form.addEventListener("input", () => {
       state.revision++;
     });
@@ -2349,8 +2551,8 @@
     const getGroup = context.groupFor ?? (() => group);
     const update = () => {
       const active = getGroup();
-      const current = active.find((line) => line.sched_line_id === row.sched_line_id) ?? row;
-      paintCfPreview(formula, current, active, qty.valueAsNumber);
+      const current2 = active.find((line) => line.sched_line_id === row.sched_line_id) ?? row;
+      paintCfPreview(formula, current2, active, qty.valueAsNumber);
     };
     qty.addEventListener("input", update);
     const submit = createScheduleSave(editor, context.current, ({ receipt, rows }) => context.confirmed(receipt, rows));
@@ -2424,9 +2626,10 @@
     const editable = context.level === "FULL_EDIT" && context.canWrite && row.planting_group_uid && !row.retired_at && !group.some((line2) => line2.retired_at || line2.block_detailed_at || line2.planting_completed_at);
     const update = editable ? editCf(editor, context, row, group, formula) : () => paintReadOnlyFormula(formula, row, group);
     if (!editable && context.level === "FULL_EDIT") add(editor.dialog, "p", "CF editing is unavailable for this line or account.");
-    editor.dialog.open = true;
     line.after(editor.extension);
+    editor.dialog.open = true;
     paintInlineSummary(editor, update, crew, row);
+    void showScheduleWorkbook(add(editor.dialog, "section"), context, row);
   }
 
   // src/views/prod-schedule-upcoming-plantings.js
@@ -2601,6 +2804,146 @@
       }
     }
     return counts;
+  }
+
+  // src/ui/prod-schedule-virtual-scroller.js
+  var overscan = 8;
+  function rowAt(offsets, position) {
+    let low = 0, high = offsets.length - 1;
+    while (low + 1 < high) {
+      const middle = low + high >>> 1;
+      if (offsets[middle] <= position) low = middle;
+      else high = middle;
+    }
+    return low;
+  }
+  function updateOffsets(list2) {
+    const { offsets, heights, estimate, track } = list2;
+    for (let index = 0; index < heights.length; index++) {
+      offsets[index + 1] = offsets[index] + (heights[index] || estimate) + list2.gap;
+    }
+    track.style.height = Math.max(0, offsets[heights.length] - list2.gap) + "px";
+  }
+  function restoreAnchor(list2, records, resized) {
+    const { host, offsets, heights } = list2;
+    const top = host.scrollTop;
+    const towardsEnd = top > 0 && host.scrollHeight - host.clientHeight - top <= 2;
+    const index = rowAt(offsets, top);
+    const within = top - offsets[index];
+    let changed = resized;
+    if (resized) heights.fill(0);
+    for (const { target: target2, borderBoxSize } of records) {
+      const row = list2.indices.get(target2);
+      if (row === void 0 || list2.cards.get(row) !== target2) continue;
+      const height = borderBoxSize?.[0]?.blockSize ?? target2.offsetHeight;
+      if (height <= 0 || heights[row] === height) continue;
+      heights[row] = height;
+      changed = true;
+    }
+    if (!changed) return;
+    updateOffsets(list2);
+    host.scrollTop = towardsEnd ? host.scrollHeight : offsets[index] + within;
+  }
+  function hasDraft(card, active) {
+    return card.contains(active) || card.querySelector("dialog[open], form, [data-line-editor], select, button:disabled");
+  }
+  function removeOffscreenCards(list2, start, end) {
+    const active = list2.host.ownerDocument.activeElement;
+    for (const [index, card] of list2.cards) {
+      if (index >= start && index < end || hasDraft(card, active)) continue;
+      list2.observer?.unobserve(card);
+      list2.cards.delete(index);
+      card.remove();
+    }
+  }
+  function renderWindow(list2) {
+    const { host, entries, offsets, cards, track } = list2;
+    const first = rowAt(offsets, host.scrollTop);
+    const last = rowAt(offsets, host.scrollTop + host.clientHeight);
+    const start = Math.max(0, first - overscan);
+    const end = Math.min(entries.length, last + overscan + 1);
+    removeOffscreenCards(list2, start, end);
+    let next = null;
+    for (let index = end - 1; index >= start; index--) {
+      let card = cards.get(index);
+      if (!card) {
+        card = list2.draw(list2.fragment, entries[index]);
+        track.insertBefore(card, next);
+        card.style.position = "absolute";
+        card.style.insetInline = "0";
+        card.style.margin = "0";
+        cards.set(index, card);
+        list2.indices.set(card, index);
+        list2.observer?.observe(card);
+      }
+      next = card;
+    }
+    for (const [index, card] of cards) card.style.top = offsets[index] + "px";
+  }
+  function queueWindow(list2) {
+    if (list2.frame !== null) return;
+    list2.frame = list2.clock.requestAnimationFrame(() => {
+      list2.frame = null;
+      if (list2.host.isConnected) renderWindow(list2);
+    });
+  }
+  function observeWindow(list2) {
+    const Observer = list2.clock.ResizeObserver;
+    if (!Observer) return;
+    list2.observer = new Observer((records) => {
+      const width = list2.host.clientWidth;
+      const resized = Boolean(width && width !== list2.width);
+      if (resized) list2.width = width;
+      restoreAnchor(list2, records, resized);
+      queueWindow(list2);
+    });
+    list2.observer.observe(list2.host);
+  }
+  function mountProdScheduleVirtualScroller(host, entries, draw, estimate) {
+    const doc = host.ownerDocument, clock = doc.defaultView;
+    const track = doc.createElement("div");
+    track.style.position = "relative";
+    track.className = "prod-upcoming-list";
+    host.replaceChildren(track);
+    host.tabIndex = 0;
+    host.setAttribute("role", "region");
+    host.setAttribute("aria-label", "Production schedule lines");
+    Object.assign(host.style, {
+      display: "block",
+      maxHeight: "62dvh",
+      overflowY: "auto",
+      overflowAnchor: "none",
+      scrollbarGutter: "stable"
+    });
+    host.scrollTop = 0;
+    const list2 = {
+      host,
+      track,
+      draw,
+      entries,
+      estimate,
+      clock,
+      frame: null,
+      width: host.clientWidth,
+      gap: 9,
+      offsets: new Float64Array(entries.length + 1),
+      heights: new Float64Array(entries.length),
+      cards: /* @__PURE__ */ new Map(),
+      indices: /* @__PURE__ */ new WeakMap(),
+      fragment: doc.createDocumentFragment()
+    };
+    const scroll = () => queueWindow(list2);
+    const dispose = () => {
+      list2.observer?.disconnect();
+      if (list2.frame !== null) clock.cancelAnimationFrame(list2.frame);
+      host.removeEventListener("scroll", scroll);
+      track.remove();
+    };
+    updateOffsets(list2);
+    observeWindow(list2);
+    renderWindow(list2);
+    host.addEventListener("scroll", scroll, { passive: true });
+    return { dispose };
   }
 
   // src/views/prod-schedule-drill-cards.js
@@ -2918,13 +3261,13 @@
     try {
       while (state.active && state.next != null && state.context.current() && state.selection === selection) {
         const offset = state.next;
-        const page = await state.context.api.readTable(resource.id, { offset });
+        const page = await state.context.api.readTable(resource.id, { offset, fullList: true });
         if (!state.context.current() || state.selection !== selection) return;
         state.rows.push(...page.rows);
-        state.next = page.nextOffset > offset && page.nextOffset <= 1e4 ? page.nextOffset : null;
+        state.next = page.nextOffset > offset ? page.nextOffset : null;
         state.status.textContent = page.source === "cache" ? "Showing saved table rows." : "";
-        if (state.active) paintTableRows(state);
       }
+      if (state.active && state.selection === selection) paintTableRows(state);
     } catch (error) {
       if (!state.context.current() || state.selection !== selection) return;
       state.status.textContent = error.message;
@@ -3111,15 +3454,15 @@
       };
     }
   }
-  function mountRoutingCard(host, row, role, ctx) {
+  function mountRoutingCard(host, row, role, ctx, after) {
     const card = appendProdScheduleElement(host, "article");
     card.dataset.psLine = row.id;
-    deferCardLayout(card);
     const info = appendProdScheduleElement(card, "div");
     info.className = "schedule-routing-fields";
     paintRoutingFields(info, row);
     scheduleButton(card, "Line details").onclick = () => ctx.edit(card, row);
     crewActions(card, row, role, ctx);
+    after?.(card);
     return card;
   }
   function paintRoutingFields(info, row) {
@@ -3517,22 +3860,26 @@
   function groupList(s, rows, field2) {
     const groups = Map.groupBy(rows, (row) => groupValue(row, field2));
     const keys = [...groups.keys()].sort(field2 === "size" ? compareScheduleContsizes : (a, b) => a.localeCompare(b, void 0, { numeric: true }));
-    hydrateFullList(s.list, keys, (host, key2) => {
+    s.window = mountProdScheduleVirtualScroller(s.list, keys, (host, key2) => {
       const button3 = scheduleButton(host, key2);
       appendProdScheduleElement(button3, "small", groups.get(key2).length + " lines");
       button3.onclick = () => go(s, field2 === "size" ? { size: key2 } : { group: key2 });
-    });
+      return button3;
+    }, 48);
   }
   function drawList(s, rows) {
+    s.window?.dispose();
     const { role, group, size } = s.route;
+    if (!rows.length) {
+      s.list.replaceChildren();
+      return appendProdScheduleElement(s.list, "p", "No matching schedule lines.");
+    }
     if (role === "Common Name" && !size) return groupList(s, rows, group ? "size" : "common");
     if (role === "Block / LocationCode" && !group) return groupList(s, rows, "location");
-    hydrateFullList(s.list, rows, (parent, row) => {
-      const card = mountRoutingCard(parent, row, role, s.ctx);
+    s.window = mountProdScheduleVirtualScroller(s.list, rows, (parent, row) => mountRoutingCard(parent, row, role, s.ctx, (card) => {
       scheduleSourceControls(card, row.raw, s.ctx.recording);
       if (role === "Schedule") mountPlacement(card, row, s.ctx);
-    }, { current: () => s.ctx.current() && s.list.isConnected });
-    if (!rows.length) appendProdScheduleElement(s.list, "p", "No matching schedule lines.");
+    }), s.list.ownerDocument.defaultView.innerWidth < 600 ? 290 : 205);
   }
   function worklist(s, rows) {
     const r = s.route;
@@ -3542,12 +3889,12 @@
     mountWorklistControls(host, selected, r.filters, () => drawList(s, filtered()), () => exportScheduleRows(filtered(), host.ownerDocument));
     if (r.role === "Block / LocationCode" && r.group) mountBlockPrep(host, r.group, selected, s.ctx);
     s.list = appendProdScheduleElement(host, "div");
-    s.list.className = "prod-upcoming-list";
+    s.list.className = "prod-schedule-viewport";
     drawList(s, filtered());
   }
   function paint(s) {
     if (!s.ctx.current()) return;
-    if (s.list) cancelListHydration(s.list);
+    s.window?.dispose();
     s.tables?.setActive(false);
     s.tables = null;
     if (s.route.tables) {
@@ -3559,17 +3906,43 @@
     if (!s.route.role) return roles(s, rows);
     worklist(s, rows);
   }
-  async function load(s, refresh2) {
+  function showScheduleReadFailure(s, error, background = false) {
+    if (!s.ctx.current() || error.name === "AbortError") return;
+    if (Number(error.status) === 403 || error.code === "42501") {
+      s.window?.dispose();
+      setRows(s, []);
+      s.tables?.setActive(false);
+      s.history = [];
+      s.route = { filters: {} };
+      appendProdScheduleElement(open(s, "Production Schedule"), "p", "Schedule access is unavailable for this farm.");
+      return;
+    }
+    if (background) {
+      s.frame.root.dataset.scheduleRefresh = "pending";
+      return;
+    }
+    const host = s.rows ? s.frame.root : open(s, "Select Planting Type");
+    appendProdScheduleElement(host, "p", error.message);
+    scheduleButton(host, "Retry schedule").onclick = () => load(s, true);
+  }
+  async function load(s, refresh3) {
     try {
-      const page = await s.ctx.schedule.readFullFarmSchedule(s.ctx.farm, { signal: s.ctx.signal, refresh: refresh2 });
+      const changed = (next) => {
+        if (!s.ctx.current() || s.frame.root.querySelector("dialog[open], input:focus")) return;
+        setRows(s, next.rows);
+        paint(s);
+      };
+      const page = await s.ctx.schedule.readFullFarmSchedule(s.ctx.farm, {
+        signal: s.ctx.signal,
+        refresh: refresh3,
+        changed,
+        onError: (error) => showScheduleReadFailure(s, error, true)
+      });
       if (!s.ctx.current()) return;
       setRows(s, page.rows);
       paint(s);
     } catch (error) {
-      if (!s.ctx.current()) return;
-      const host = s.rows ? s.frame.root : open(s, "Select Planting Type");
-      appendProdScheduleElement(host, "p", error.message);
-      scheduleButton(host, "Retry schedule").onclick = () => load(s, true);
+      showScheduleReadFailure(s, error);
     }
   }
   function edit(s, parent, row) {
@@ -3666,7 +4039,7 @@
     return { dispose() {
       s.controller.abort();
       s.tables?.setActive(false);
-      if (s.list) cancelListHydration(s.list);
+      s.window?.dispose();
     } };
   }
 
@@ -3684,11 +4057,11 @@
   function enterFarm(shell, farm) {
     shell.grid?.dispose();
     shell.farm = farm;
-    const current = () => shell.current() && shell.farm === farm && (!shell.native || getBloomscapesFarm() === farm.label);
-    const transport = createProdScheduleWorkspaceApi(shell.port, farm.id, current);
+    const current2 = () => shell.current() && shell.farm === farm && (!shell.native || getBloomscapesFarm() === farm.label);
+    const transport = createProdScheduleWorkspaceApi(shell.port, farm.id, current2);
     const context = {
       ...transport,
-      current,
+      current: current2,
       farm: farm.id,
       farmLabel: farm.label,
       level: farm.levels.schedule,
@@ -3712,6 +4085,7 @@
     shell.farm = null;
     for (const key2 of ["farm", "access", "scheduleRowCount"]) delete shell.frame.root.dataset[key2];
     const host = shell.frame.open("Select Farm", null);
+    if (shell.native) prefetchActiveProdSchedule(shell.port);
     const grid = funnelLauncher(host);
     for (const farm of shell.farms) {
       scheduleButton(grid, farm.label + " " + names[farm.id]).onclick = () => selectFarm(shell, farm);
@@ -3749,7 +4123,7 @@
       shell.view.addEventListener(name, reconcile, { signal: shell.controller.signal });
     }
   }
-  async function refresh(shell) {
+  async function refresh2(shell) {
     try {
       permissions(shell, await readMyProdSchedulePermissions(shell.port));
     } catch (error) {
@@ -3757,7 +4131,7 @@
       shell.status.textContent = error.message + " ";
       scheduleButton(shell.status, "Retry access").onclick = () => {
         shell.status.textContent = "";
-        void refresh(shell);
+        void refresh2(shell);
       };
     }
   }
@@ -3789,7 +4163,17 @@
     shell.frame = mountFunnelFrame(root);
     permissions(shell, cachedProdSchedulePermissions(port));
     connectFarm(shell, host);
-    void refresh(shell);
+    void refresh2(shell);
+  }
+  function unmountManagersProdScheduleShell(host) {
+    if (!host) return false;
+    const shell = mounts.get(host);
+    if (!shell || host.querySelector("dialog[open], form, [data-line-editor]")) return false;
+    shell.grid?.dispose();
+    shell.controller.abort();
+    mounts.delete(host);
+    host.replaceChildren();
+    return true;
   }
 
   // src/ui/user-role-farm-schedule-drawer.js
@@ -3874,10 +4258,10 @@
     farm.hidden = true;
     const fields4 = appendProdScheduleElement(dialog, "div");
     fields4.className = "prod-schedule-permission-fields";
-    const current = () => dialog.isConnected && port.active() && dialog.open;
+    const current2 = () => dialog.isConnected && port.active() && dialog.open;
     const drawer = {
       api: createProdSchedulePermsApi(port),
-      current,
+      current: current2,
       username,
       status,
       farm,
@@ -3916,13 +4300,21 @@
       username,
       farm: getBloomscapesFarm(),
       active,
-      send: (body) => postAppFunctionJson(APP_API_FUNCTION_URL, body, { timeoutMs: 1e4, label: "Production Schedule access" })
+      send: (body, options) => postAppFunctionJson(APP_API_FUNCTION_URL, body, { ...options, timeoutMs: 15e3, label: "Production Schedule" })
     };
   }
   function canViewManagerSchedule() {
-    return managerProdScheduleAccess(managerProdSchedulePort(), () => {
-      if (getCurrentVisibleViewId() === "managers") scheduleManagersRender(true);
+    const port = managerProdSchedulePort();
+    const visible = managerProdScheduleAccess(port, () => {
+      const view = getCurrentVisibleViewId();
+      if (view === "managers") {
+        prefetchActiveProdSchedule(port);
+        scheduleManagersRender(true);
+      }
+      if (view === "home") syncBloomscapesHomeTileVisibility(document.getElementById("home-dashboard-grid"));
     });
+    if (visible && getCurrentVisibleViewId() === "managers") prefetchActiveProdSchedule(port);
+    return visible;
   }
   function mountManagerSchedule(root) {
     mountManagersProdScheduleShell(root, managerProdSchedulePort());
@@ -4121,8 +4513,8 @@
     ctx.body.replaceChildren();
     const surface = element(ctx.body, "section");
     element(surface, "h3", mode === "scout" ? "Scout Reports" : "Pest Diagnostics");
-    const current = () => ctx.current() && surface.isConnected;
-    const panel = { ...ctx, current };
+    const current2 = () => ctx.current() && surface.isConnected;
+    const panel = { ...ctx, current: current2 };
     if (mode === "scout" && panel.levels.scout === "FULL_EDIT") scoutForm(panel, surface);
     const history2 = mode === "scout" ? input(surface, "history", "Include expired reports", 0) : null;
     if (history2) history2.type = "checkbox";
@@ -4145,10 +4537,10 @@
     if (state.flight === generation || !state.remaining || !panel.current()) return;
     state.flight = generation;
     retry.hidden = true;
-    const current = () => panel.current() && state.generation === generation;
+    const current2 = () => panel.current() && state.generation === generation;
     try {
       const page = await panel.client.list(mode, state.cursor, history2?.checked);
-      if (!current()) return;
+      if (!current2()) return;
       const last = page.at(-1);
       state.remaining = page.length === 40 && last.id !== state.cursor?.before_id;
       state.cursor = last ? pagingCursor(mode, last) : void 0;
@@ -4156,16 +4548,16 @@
         panel.rows,
         page,
         (host, row) => appendPlantHealthRecord(panel, mode, host, row),
-        { append: true, current }
+        { append: true, current: current2 }
       );
       panel.status.textContent = panel.rows.children.length ? "" : "No records in this farm.";
     } catch (error) {
-      if (!current()) return;
+      if (!current2()) return;
       panel.status.textContent = error.message;
       retry.hidden = false;
     } finally {
       if (state.flight === generation) state.flight = void 0;
-      if (current()) observeRecords(state);
+      if (current2()) observeRecords(state);
     }
   }
   function observeRecords(state) {
@@ -4182,14 +4574,14 @@
     root.className = "staging-plant-health";
     activePanels.get(host)?.root.remove();
     activePanels.set(host, { root, owner: port.owner });
-    const current = () => activePanels.get(host)?.root === root && host.isConnected && port.active();
+    const current2 = () => activePanels.get(host)?.root === root && host.isConnected && port.active();
     const client = createStagingPlantHealthClient(port);
     const levels2 = await client.permissions();
-    if (!current() || levels2.pest === "HIDDEN" && levels2.scout === "HIDDEN") return;
+    if (!current2() || levels2.pest === "HIDDEN" && levels2.scout === "HIDDEN") return;
     host.append(root);
     const status = element(root, "p");
     status.setAttribute("role", "status");
-    plantHealthTabs({ root, status, current, client, levels: levels2 });
+    plantHealthTabs({ root, status, current: current2, client, levels: levels2 });
   }
 
   // src/views/grower/grower-eval-feed.js
@@ -4259,15 +4651,15 @@
     retry.hidden = true;
     section.append(el("summary", "Eval Notes"), el("h2", "Eval Notes for Grower"), list2, status, end, retry);
     let offset = 0, pending = false, remaining = true;
-    const current = () => active() && section.isConnected && section.open;
+    const current2 = () => active() && section.isConnected && section.open;
     const edit2 = writable ? (row, card) => {
       if (card.querySelector("form")) return;
       noteEditor(card, [row], service, active, (receipt) => card.replaceWith(noteCard(receipt, edit2)));
     } : null;
     const draw = (host, row) => host.append(noteCard(row, edit2));
-    const observe = () => observeContinuousListEnd(end, current() && remaining && retry.hidden ? load2 : null);
+    const observe = () => observeContinuousListEnd(end, current2() && remaining && retry.hidden ? load2 : null);
     async function load2() {
-      if (!current() || pending || !remaining) return;
+      if (!current2() || pending || !remaining) return;
       pending = true;
       retry.hidden = true;
       try {
@@ -4641,7 +5033,7 @@
     form.append(fields4, actions);
     return { form, fields: fields4, status, submit, issues, spec, photos };
   }
-  function inspectionDetail(frame, browse, state, refresh2, shear) {
+  function inspectionDetail(frame, browse, state, refresh3, shear) {
     if (!state.active() || frame.querySelector("[data-grower-item-detail]")) return;
     const { crop, row } = state;
     const label = row ? "Edit inspection" : "New inspection";
@@ -4658,7 +5050,7 @@
       dispose();
       if (!state.active()) return;
       opener?.focus({ preventScroll: true });
-      if (receipts.size) void refresh2();
+      if (receipts.size) void refresh3();
     }
     const header = itemDetailHeader(crop);
     if (shear) fields4.append(shearListButton(shear, detail, status));
@@ -4717,12 +5109,12 @@
       paint2();
     };
   }
-  async function loadInventory(context, current) {
-    if (context.inventory().length || !current()) return;
+  async function loadInventory(context, current2) {
+    if (context.inventory().length || !current2()) return;
     await context.pendingInventory();
-    if (context.inventory().length || !current()) return;
+    if (context.inventory().length || !current2()) return;
     const loaded = await hydrateColdSource("master");
-    if (!loaded && current() && !context.inventory().length) throw new Error("Inventory has not loaded.");
+    if (!loaded && current2() && !context.inventory().length) throw new Error("Inventory has not loaded.");
   }
   function groupButton(markup, open2) {
     const template = el("template");
@@ -4786,8 +5178,8 @@
     try {
       const rows = await totals(group);
       if (!result.isConnected) return;
-      const current = new Map(rows.map((row) => [row.itemcode, row]));
-      const cards = group.crops.filter((crop) => current.has(crop.itemcode)).map((crop) => cropActions({ ...current.get(crop.itemcode), locations: crop.locations }, crop.active, edit2, noteAction));
+      const current2 = new Map(rows.map((row) => [row.itemcode, row]));
+      const cards = group.crops.filter((crop) => current2.has(crop.itemcode)).map((crop) => cropActions({ ...current2.get(crop.itemcode), locations: crop.locations }, crop.active, edit2, noteAction));
       result.replaceChildren(...cards.length ? cards : ["No current crops in this block."]);
       result.removeAttribute("role");
     } catch {
@@ -4868,14 +5260,14 @@
     let rows = [], revision = 0, groups = groupIndex(context.inventory());
     const filters = { category: "", year: "", size: "", history: false, matches: cropSearch("") };
     const filter = filterBar(filters, (changed) => {
-      if (changed) void refresh2();
+      if (changed) void refresh3();
       else paint2();
     });
     const edit2 = writer(access) ? (crop, row, opener) => inspectionDetail(
       frame,
       area,
       { service, crop, row, active, opener },
-      refresh2,
+      refresh3,
       growerShearAction(context.inventory, crop, active)
     ) : null;
     const reports = reportsArea(service, active, edit2);
@@ -4901,25 +5293,25 @@
       render(blockGroups(groups, rows, filters));
       reports.update(filterRows(rows, filters));
     }
-    async function refresh2() {
+    async function refresh3() {
       const epoch = ++revision;
       status.textContent = "Loading Grower blocks\u2026";
-      const current = () => epoch === revision && active();
+      const current2 = () => epoch === revision && active();
       try {
-        const [found] = await Promise.all([service.inspections(filters.history), loadInventory(context, current)]);
-        if (!current()) return;
+        const [found] = await Promise.all([service.inspections(filters.history), loadInventory(context, current2)]);
+        if (!current2()) return;
         rows = found;
         groups = groupIndex(context.inventory());
         filter.choices([...groups.flatMap((group) => [...group.items.values()]), ...rows]);
         status.textContent = "";
         paint2();
       } catch {
-        if (current()) status.replaceChildren("Grower data could not be refreshed. ", button("Retry", refresh2));
+        if (current2()) status.replaceChildren("Grower data could not be refreshed. ", button("Retry", refresh3));
       }
     }
     frame.append(area);
     paint2();
-    void refresh2();
+    void refresh3();
   }
   function mountGrowerWorkspace(panel, context, access) {
     const frame = el("section", null, { class: "grower-workspace-drill", "aria-label": "Grower" });
@@ -5004,7 +5396,7 @@
     const { grower, pest } = await readStagingProductionPermissions(context);
     return { grower, pest, visible: grower?.view_grower_tab === "Y" || pest.pest !== "HIDDEN" || pest.scout !== "HIDDEN" };
   }
-  function checkStagingProductionAccess(context, refresh2) {
+  function checkStagingProductionAccess(context, refresh3) {
     const key2 = scope(context);
     if (!key2) {
       permissions2 = null;
@@ -5015,7 +5407,7 @@
     void readProductionPermissions(context).then((value) => {
       if (permissions2 !== state || scope(context) !== key2) return;
       state.value = value;
-      refresh2();
+      refresh3();
     }).catch(() => {
       if (permissions2 === state && scope(context) === key2) state.retryAfter = Date.now() + 3e4;
     }).finally(() => {
@@ -5095,23 +5487,23 @@
     retry.type = "button";
     retry.hidden = true;
     let cursor, pending = false, remaining = true;
-    const current = () => details.isConnected && port.active();
-    const observe = () => observeContinuousListEnd(end, current() && details.open && remaining && retry.hidden ? load2 : null);
+    const current2 = () => details.isConnected && port.active();
+    const observe = () => observeContinuousListEnd(end, current2() && details.open && remaining && retry.hidden ? load2 : null);
     async function load2() {
-      if (pending || !remaining || !current() || !details.open) return;
+      if (pending || !remaining || !current2() || !details.open) return;
       pending = true;
       retry.hidden = true;
       status.textContent = "Loading Reclass history\u2026";
       try {
         const rows = await readStagingReclassHistory(port, cursor);
-        if (!current()) return;
-        hydrateFullList(list2, rows, showSplit, { append: true, current });
+        if (!current2()) return;
+        hydrateFullList(list2, rows, showSplit, { append: true, current: current2 });
         const last = rows.at(-1);
         remaining = new Set(rows.map((row) => row.command_id)).size === 40 && last.command_id !== cursor?.before_command;
         cursor = last && { before: last.created_at, before_command: last.command_id };
         status.textContent = list2.children.length ? "" : "No Reclass history in this queue.";
       } catch (error) {
-        if (!current()) return;
+        if (!current2()) return;
         status.textContent = error.message;
         retry.hidden = false;
       } finally {
@@ -5124,9 +5516,9 @@
     return details;
   }
   function mountOfficeHistory(host, port) {
-    const current = officeMounts.get(host);
-    if (!port || current?.owner !== port.owner) {
-      current?.details.remove();
+    const current2 = officeMounts.get(host);
+    if (!port || current2?.owner !== port.owner) {
+      current2?.details.remove();
       officeMounts.delete(host);
     }
     if (!port || !["10-PH", "60-HL"].includes(port.farm) || officeMounts.has(host)) return;
@@ -5139,13 +5531,13 @@
       status.setAttribute("role", "status");
     });
   }
-  function hydrateCardList(host, rows, render, current) {
+  function hydrateCardList(host, rows, render, current2) {
     const draw = (fragment, row) => {
       const card = render(row);
       deferCardLayout(card);
       fragment.append(card);
     };
-    hydrateFullList(host, rows, draw, { current });
+    hydrateFullList(host, rows, draw, { current: current2 });
   }
   globalThis.GncStagingOperations = Object.freeze({
     hydrateCardList,
@@ -5155,6 +5547,7 @@
     canViewManagerSchedule,
     mountManagerSchedule,
     mountManagerSchedulePermissions,
+    unmountManagerSchedule: unmountManagersProdScheduleShell,
     checkStagingProductionAccess,
     mountStagingProduction,
     stagingProductionAllowed

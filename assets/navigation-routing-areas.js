@@ -33,16 +33,17 @@ function preparePrimaryNavigationTarget(context) {
     const plainManagersHubEntry = nextViewId === 'managers' && !fromHistory
         && !switchOptions.managerSubView && !switchOptions.quickAccessRoute;
     if (plainManagersHubEntry) {
+        const stateChanged = activeHomeTab !== 'dashboard' || !!managersSearchTerm || !!selectedProductivityUser;
         if (activeHomeTab !== 'dashboard') {
             if (typeof cancelManagerModuleReads === 'function') cancelManagerModuleReads();
             if (typeof destroyManagerAssignedItemsView === 'function') destroyManagerAssignedItemsView();
-            window.GncProductionSchedule?.unmount();
+            releaseManagerProductionSchedule();
             if (typeof unmountAlphaCommandCenter === 'function') unmountAlphaCommandCenter('hr');
         }
         activeHomeTab = 'dashboard';
         managersSearchTerm = '';
         selectedProductivityUser = '';
-        if (typeof markViewDirty === 'function') markViewDirty('managers');
+        if (stateChanged && typeof markViewDirty === 'function') markViewDirty('managers');
     }
     if (switchOptions.quickAccessRoute && currentViewId !== nextViewId) {
         quickAccessNestedBackState = {
@@ -126,10 +127,17 @@ function syncBloomscapesDrawerAreaHubs() {
     const drawer = queryBloomscapesStaticBody('side-drawer','[data-drawer-business-areas]');
     if (drawer) {
         paintBloomscapesAreaHubs(drawer);
-        if (typeof checkStagingScheduleRouteGrants === 'function') checkStagingScheduleRouteGrants(() => paintBloomscapesAreaHubs(drawer));
+        if (drawer.closest('#side-drawer.open')) refreshStagingDrawerGrants(drawer);
     }
     const shipping = queryBloomscapesStaticBody('side-drawer','#drawer-shipping-btn');
     if (shipping) shipping.hidden = !canShowBloomscapesHomeTile('shipping');
+}
+
+/** @param {Element} drawer Active Menu element. @returns {void} Looks up legacy route grants when requested. */
+function refreshStagingDrawerGrants(drawer) {
+    if (typeof checkStagingScheduleRouteGrants !== 'function') return;
+    const host = drawer.matches('[data-drawer-business-areas]') ? drawer : drawer.querySelector('[data-drawer-business-areas]');
+    if (host) checkStagingScheduleRouteGrants(()=>paintBloomscapesAreaHubs(host));
 }
 
 function paintBloomscapesAreaHubs(host) {

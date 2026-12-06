@@ -104,16 +104,24 @@ function preparePrimaryNavigationOrigin(context) {
     if (currentViewId === 'communication' && nextViewId !== 'communication') unmountAlphaCommandCenter('communications');
     if (currentViewId === 'managers' && nextViewId !== 'managers' && activeHomeTab === MANAGER_HR_COMMAND_VIEW) unmountAlphaCommandCenter('hr');
     if (currentViewId === 'managers' && nextViewId !== 'managers' && activeHomeTab === MANAGER_PRODUCTION_SCHEDULE_VIEW) {
-        window.GncProductionSchedule?.unmount();
+        releaseManagerProductionSchedule();
     }
     Object.assign(context, { targetScrollTop, rememberCurrentView, historyScroll, originScrollTop });
     return true;
+}
+
+/** @returns {void} Releases the current and legacy schedule mounts on Manager navigation. */
+function releaseManagerProductionSchedule() {
+    const root = document.getElementById('manager-production-schedule-root');
+    window.GncStagingOperations?.unmountManagerSchedule?.(root);
+    window.GncProductionSchedule?.unmount();
 }
 
 /** @param {object} context Current navigation and cached target state. @returns {boolean} Whether the current view handled the route. */
 function reusePrimaryNavigation(context) {
     const { nextViewId, currentViewId, nextState, targetScrollTop, navigationSeq, viewSwitchStartedAt } = context;
     if (currentViewId !== nextViewId || !nextState.initialized || nextState.dirty) return false;
+    if (nextState.markupSignature && !hasCurrentBloomscapesViewMarkup(nextViewId,nextState)) return false;
     incrementInternalPerfCounter('warmViewReuseHits');
     if (nextViewId === 'home') repairHomeDashboardShell('home-warm-reuse');
     if (nextViewId === 'managers' && activeHomeTab === MANAGER_PRODUCTION_SCHEDULE_VIEW) {
@@ -150,9 +158,38 @@ function reusePrimaryNavigation(context) {
     return true;
 }
 
+const bloomscapesRetainedViews = new Set(['home','drive','av','managers','request','docks']);
+
+function bloomscapesMarkupFilters(view) {
+    switch (view) {
+        case 'drive': return captureDriveFilters();
+        case 'av': return captureAvFilters();
+        case 'request': return captureRequestViewState();
+        case 'docks': return captureDocksFilters();
+        case 'managers': return [activeHomeTab,managersSearchTerm,selectedProductivityUser];
+        default: return null;
+    }
+}
+
+/** @param {string} view Authorized view. @returns {string} Render identity for the active account and filters. */
+function bloomscapesViewMarkupSignature(view) {
+    if (!nativeAuthSessionActive || !bloomscapesRetainedViews.has(view)) return '';
+    const owner = getSupabaseReadIdentityScope();
+    if (!owner) return '';
+    const datasets = ['master','requests','suspendTag','soc','reserves','warehouseAssignedItems'];
+    return JSON.stringify([owner,getAppAccessSnapshot()?.dataPermissionVersion,resolvedViewStateEpoch,
+        ...datasets.map(getDatasetLoadSignature),bloomscapesMarkupFilters(view)]);
+}
+
+/** @param {string} view Authorized view. @param {object} state Render state. @returns {boolean} Whether existing markup is current. */
+function hasCurrentBloomscapesViewMarkup(view,state) {
+    return !!state?.markupSignature && !state.dirty && state.markupSignature===bloomscapesViewMarkupSignature(view);
+}
+
 /** @param {object} context Authorized navigation target and rendering state. @returns {void} Schedules or performs the target render. */
 function renderPrimaryNavigation(context) {
     const { nextViewId, nextState, targetView, switchOptions } = context;
+    if (nextState.markupSignature && !hasCurrentBloomscapesViewMarkup(nextViewId,nextState)) nextState.dirty = true;
     const managerCommandOwnsRender = nextViewId==='managers' && !!switchOptions?.quickAccessTab;
     const needsTargetRender = !managerCommandOwnsRender && (!nextState.initialized || nextState.dirty);
     const renderToken = needsTargetRender ? prepareLatestViewRender(nextViewId) : 0;

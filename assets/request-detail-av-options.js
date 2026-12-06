@@ -82,20 +82,6 @@ function getAvInventoryOptionRowsForItem(item, rows, revision) {
     return avInventoryOptionIndex.byCode.get(code) || [];
 }
 
-/** @param {number} direction @returns {boolean} */
-function changeRequestAvOptionPage(direction) {
-    if (!activeItem || requestAvOptionsDropdownOpen !== true) return false;
-    const state = ensureRequestItemCodeOptionState(activeItem);
-    state.optionPage = Math.max(0, (state.optionPage || 0) + (direction < 0 ? -1 : 1));
-    renderRequestMatchingInventoryOptions(activeItem, activeDetailSourceView || lastView || '', { skipLoad: true });
-    return false;
-}
-
-function renderRequestAvOptionPager(page, total) {
-    if (page.start+page.rows.length >= total) return '';
-    return '<bloomscapes-page-edge data-page="request-av-options"></bloomscapes-page-edge>';
-}
-
 function prepareRequestAvOptions(item, detailSourceView, options) {
             const sharedPanel = document.getElementById('detail-av-options-panel');
             const legacyPanel = document.getElementById('req-matching-inventory-container');
@@ -168,9 +154,9 @@ function renderRequestAvOptionCard(row, index, item, context, existingKeysForRen
 }
 
 function renderLegacyRequestAvOptions(item, context) {
-    const {rows, state, hiddenCurrentSeasonRows, isOpen, suspendFillTag, canAddOptions, page} = context;
+    const {rows, state, hiddenCurrentSeasonRows, isOpen, suspendFillTag, canAddOptions} = context;
     const itemCode = getRequestItemCodeOptionItemCode(item);
-    const visibleRows = isOpen ? rows.slice(0,page.start+page.rows.length) : [];
+    const visibleRows = isOpen ? rows : [];
     const existing = isOpen ? getExistingRequestItemCodeOptionKeys(item) : { masterIds:new Set(), exactKeys:new Set() };
     const selectableRowCount = isOpen && !suspendFillTag ? rows.filter(row => getRequestItemCodeOptionCandidateState(row, item, existing).selectable).length : 0;
             const ptrValues = rows.map((row) => getRequestAvailableQty(row)).filter((value) => Number.isFinite(value));
@@ -186,7 +172,6 @@ function renderLegacyRequestAvOptions(item, context) {
                 ? 'No AV options outside current season for this itemcode.'
                 : 'No AV options found for this itemcode.';
     const rowsHtml = visibleRows.map((row,index) => renderRequestAvOptionCard(row,index,item,context,existing)).join('') || (isOpen ? `<div class="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-5 text-center text-[12px] font-bold text-slate-400">${state.loading ? 'Loading AV options...' : escapeShareHtml(emptyRowsMessage)}</div>` : '');
-            const pagerHtml = renderRequestAvOptionPager(page, rows.length);
             const addOptionsLabel = suspendFillTag ? '+ Add Selected AV Option(s) / Fill Tag' : 'Add Selected Options';
             const addButtonHtml = canAddOptions && (suspendFillTag || selectableRowCount) ? `<button type="button" data-suspend-av-add${suspendFillTag ? ' data-suspend-av-header-action="true"' : ''} class="rounded-xl bg-[#007a4d] px-4 py-3 text-[11px] font-black uppercase tracking-[0.12em] text-white shadow-sm active:scale-95 disabled:cursor-not-allowed disabled:opacity-50"${suspendFillTag ? ' disabled' : ''} onclick="event.stopPropagation(); return addSelectedRequestItemCodeOptions()">${escapeShareHtml(addOptionsLabel)}</button>` : '';
             return `<div class="flex flex-col">
@@ -206,7 +191,7 @@ function renderLegacyRequestAvOptions(item, context) {
                 </div>
                 ${isOpen && suspendFillTag && canAddOptions ? buildSuspendManualPullSelector(visibleRows) : ''}
                     ${loadingHtml}${errorHtml}${hiddenCurrentSeasonHtml}
-                ${isOpen ? `${addButtonHtml && !suspendFillTag ? `<div class="mt-3 flex justify-end">${addButtonHtml}</div>` : ''}<div class="mt-3 space-y-2">${rowsHtml}</div>${pagerHtml}${suspendFillTag && addButtonHtml ? `<div data-suspend-av-sticky class="sticky bottom-2 z-30 mt-3 hidden rounded-2xl border border-emerald-200 bg-white/95 p-2 shadow-xl dark:border-emerald-800 dark:bg-slate-900/95"><div class="flex items-center justify-between gap-3"><span data-suspend-av-selection-count class="text-[10px] font-black uppercase tracking-[0.12em] text-slate-600 dark:text-slate-200">0 selected</span><button type="button" data-suspend-av-add class="rounded-xl bg-[#007a4d] px-4 py-3 text-[11px] font-black uppercase tracking-[0.12em] text-white shadow-sm active:scale-95 disabled:cursor-not-allowed disabled:opacity-50" disabled onclick="event.stopPropagation(); return addSelectedRequestItemCodeOptions()">+ ADD SELECTED LOCATION(S) TO TAG</button></div></div>` : ''}` : ''}
+                ${isOpen ? `${addButtonHtml && !suspendFillTag ? `<div class="mt-3 flex justify-end">${addButtonHtml}</div>` : ''}<div class="mt-3 space-y-2">${rowsHtml}</div>${suspendFillTag && addButtonHtml ? `<div data-suspend-av-sticky class="sticky bottom-2 z-30 mt-3 hidden rounded-2xl border border-emerald-200 bg-white/95 p-2 shadow-xl dark:border-emerald-800 dark:bg-slate-900/95"><div class="flex items-center justify-between gap-3"><span data-suspend-av-selection-count class="text-[10px] font-black uppercase tracking-[0.12em] text-slate-600 dark:text-slate-200">0 selected</span><button type="button" data-suspend-av-add class="rounded-xl bg-[#007a4d] px-4 py-3 text-[11px] font-black uppercase tracking-[0.12em] text-white shadow-sm active:scale-95 disabled:cursor-not-allowed disabled:opacity-50" disabled onclick="event.stopPropagation(); return addSelectedRequestItemCodeOptions()">+ ADD SELECTED LOCATION(S) TO TAG</button></div></div>` : ''}` : ''}
             </div>`;
 }
 
@@ -227,19 +212,19 @@ function renderCompactAvOption(row, item, existing, canAdd) {
 }
 
 function renderCompactRequestAvOptions(item, context) {
-    const {rows, state, isOpen, canAddOptions, suspendFillTag, page} = context;
+    const {rows, state, isOpen, canAddOptions, suspendFillTag} = context;
     const values = rows.map(getRequestAvailableQty).filter(Number.isFinite);
     const best = values.length ? Math.max(...values) : 0;
     const total = values.reduce((sum,value) => sum + value,0);
     const existing = isOpen ? getExistingRequestItemCodeOptionKeys(item) : null;
     const destination = suspendFillTag ? 'Suspend' : 'Request';
-    const candidates = isOpen ? rows.slice(0,page.start+page.rows.length).map(row => renderCompactAvOption(row,item,existing,canAddOptions)).join('') : '';
+    const candidates = isOpen ? rows.map(row => renderCompactAvOption(row,item,existing,canAddOptions)).join('') : '';
     const error = state.error ? `<p role="alert">${escapeShareHtml(state.error)}</p>` : '';
     return `<div class="detail-av-dropdown">
         <button type="button" class="detail-av-trigger" aria-expanded="${isOpen}" aria-controls="detail-av-options-list"
             onclick="return toggleRequestAvOptionsDropdown()">📍 AV Options (${rows.length} rows · Best PTR ${best} · Total ${total}) ${isOpen ? '▴' : '▾'}</button>
         ${isOpen ? `<div id="detail-av-options-list" class="detail-av-menu" aria-label="AV inventory options">
-            ${error}${candidates || '<p>No AV options found for this item.</p>'}${renderRequestAvOptionPager(page, rows.length)}
+            ${error}${candidates || '<p>No AV options found for this item.</p>'}
             ${canAddOptions ? `<button type="button" class="detail-av-add" data-suspend-av-add data-suspend-av-header-action="true" disabled
                 onclick="return addSelectedRequestItemCodeOptions()">+ Add Selected to ${destination}</button>` : ''}</div>` : ''}</div>`;
 }
@@ -252,8 +237,6 @@ function renderRequestMatchingInventoryOptions(item = activeItem, detailSourceVi
     const compact = isCompactQueueDetail(item,detailSourceView || activeDetailSourceView || lastView);
     rememberRequestAvOptionSelection(panel, state);
     keepRequestAvOptionDraftInputs(panel, state);
-    context.page = bloomscapesListWindow(rows, state.optionPage, compact ? 20 : 8);
-    state.optionPage = context.page.index;
     panel.innerHTML = compact ? renderCompactRequestAvOptions(item,context) : renderLegacyRequestAvOptions(item,context);
     if (context.isOpen && context.canAddOptions) {
         syncRenderedAvOptionSelection(panel, state, rows);

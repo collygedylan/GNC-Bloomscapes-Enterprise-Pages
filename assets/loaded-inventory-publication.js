@@ -104,6 +104,7 @@ function finishLoadedInventoryPublication(res, hasMaster, changedDatasetKeys, cl
     updateDashboardSyncSummary();
 }
 
+/** @param {object} payload Confirmed dataset values. @returns {void} Publishes authorized display state. */
 function processAndLoadData(payload) {
     if (!payload) return;
     const {res, hasMaster, preparedMasterAtEntry, changedDatasetKeys} = prepareLoadedInventoryPublication(payload);
@@ -125,6 +126,7 @@ function processAndLoadData(payload) {
     rememberBloomscapesFarmPublication(true);
 }
 
+/** @param {object} snapshot Verified prepared farm. @returns {void} Installs the canonical farm state. */
 function publishPreparedBloomscapesFarm(snapshot) {
     const state = getManagerAssignedColumnState();
     fullInventory = snapshot.inventory;
@@ -152,7 +154,7 @@ function publishPreparedBloomscapesFarm(snapshot) {
     invalidateResolvedViewStateCaches();
     if (snapshot.owners) publishBloomscapesOwnerIndex(state,snapshot.owners,snapshot.assignedMap);
     else state.bloomscapesOwners = {farm:snapshot.farm,epoch:state.dataEpoch,owner:getSupabaseReadIdentityScope(),index:snapshot.assignedMap};
-    for (const [key,rows] of [['master',fullInventory],['soc',socInventory],['reserves',reservesInventory],['warehouseAssignedItems',warehouseAssignedItemsInventory]]) {
+    for (const [key,rows] of [['master',fullInventory],['avOpen',avOpenInventory],['soc',socInventory],['reserves',reservesInventory],['warehouseAssignedItems',warehouseAssignedItemsInventory]]) {
         Object.assign(getDatasetState(key),{initialLoaded:true,fullLoaded:true,rowCompleteness:'complete',fieldCoverage:'full',
             expectedRowCount:rows.length,lastLoadedAt:new Date(snapshot.loadedAt).toISOString()});
     }
@@ -163,6 +165,8 @@ function publishPreparedBloomscapesFarm(snapshot) {
     scheduleCanonicalInventoryPrewarm();
 }
 
+/** @param {object} snapshot Current farm cache entry. @param {boolean} invalidateDrive Drop stale Drive projections.
+ * @returns {void} Captures the displayed farm state. */
 function captureBloomscapesFarmPublication(snapshot,invalidateDrive=false) {
     const state = getManagerAssignedColumnState();
     const cached = state.bloomscapesOwners;

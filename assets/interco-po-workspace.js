@@ -12,7 +12,7 @@ function intercoWorkspaceMarkup() {
         + ' → ' + intercoFarms.get(to) + '</option>').join('');
     return '<div class="p-4 space-y-4"><h2 class="text-xl font-bold">Intercompany PO</h2>'
         + '<label>Supplier → Buyer <select class="input-field" data-interco-lane>' + options + '</select></label>'
-        + '<p role="status" data-interco-status></p><div data-interco-orders></div><button type="button" data-interco-next hidden>More purchase orders</button>'
+        + '<p role="status" data-interco-status></p><div data-interco-orders></div>'
         + '<section data-interco-detail></section></div>';
 }
 
@@ -22,38 +22,17 @@ function intercoOrderMarkup(order, escape) {
 }
 
 function paintIntercoOrderPage(state) {
-    const {host, lane, escape, orders, nextOffset} = state;
+    const {host, lane, escape, orders} = state;
     const rows = filterIntercoOrders(orders, lane.value);
     host.querySelector('[data-interco-orders]').innerHTML = rows.map(row => intercoOrderMarkup(row, escape)).join('')
-        || '<p>No purchase orders for this lane in the loaded pages.</p>';
-    host.querySelector('[data-interco-next]').hidden = nextOffset == null;
+        || '<p>No purchase orders for this lane.</p>';
 }
 
-async function readIntercoOrderPage(state, offset) {
-    if (state.reading) return;
-    state.reading = true;
-    try {
-        const page = await state.api.readOrders({offset, signal:state.signal});
-        if (!state.current()) return;
-        state.orders = offset ? [...state.orders, ...page.rows] : page.rows;
-        state.nextOffset = page.nextOffset;
-        paintIntercoOrderPage(state);
-    } finally {
-        state.reading = false;
-    }
-}
-
-async function readIntercoPages(read, filters, signal) {
-    const rows = [];
-    let offset = 0;
-    let allNetwork = true;
-    while (offset !== null) {
-        const page = await read({...filters, offset, signal});
-        rows.push(...page.rows);
-        offset = page.nextOffset;
-        allNetwork &&= page.source === 'network';
-    }
-    return {rows, allNetwork};
+async function readIntercoOrders(state) {
+    const result = await collectStagingList(state.api.readOrders, { signal: state.signal, fullList: true });
+    if (!state.current()) return;
+    state.orders = result.rows;
+    paintIntercoOrderPage(state);
 }
 
 function intercoLineMarkup(line, escape, writable) {
@@ -87,8 +66,8 @@ function paintIntercoDetail(state, detail) {
 
 async function readIntercoShipmentDetails(api, shipment, signal) {
     const results = await Promise.allSettled([
-        readIntercoPages(api.readShipmentLines,{shipment_id:shipment.shipment_id},signal),
-        readIntercoPages(api.readReconciliation,{shipment_id:shipment.shipment_id},signal),
+        collectStagingList(api.readShipmentLines,{shipment_id:shipment.shipment_id,signal,fullList:true}),
+        collectStagingList(api.readReconciliation,{shipment_id:shipment.shipment_id,signal,fullList:true}),
     ]);
     const [lines, reconciliation] = results;
     if (lines.status !== 'fulfilled') throw lines.reason;
@@ -99,7 +78,7 @@ async function showIntercoOrder(state, order, generation = ++state.generation) {
     const {api, signal} = state;
     const filters = {po_id:order.po_id};
     const [lines, shipments] = await Promise.all([
-        readIntercoPages(api.readOrderLines,filters,signal), readIntercoPages(api.readShipments,filters,signal),
+        collectStagingList(api.readOrderLines,{...filters,signal,fullList:true}), collectStagingList(api.readShipments,{...filters,signal,fullList:true}),
     ]);
     const loaded = [];
     for (const shipment of shipments.rows) {
@@ -203,8 +182,6 @@ function bindIntercoWorkspace(state) {
         const order = po && filterIntercoOrders(state.orders,lane.value).find(header => header.po_id === po);
         if (order) void runIntercoWorkspace(state, () => showIntercoOrder(state,order));
         if (action) void runIntercoWorkspace(state, () => dispatchIntercoWorkspaceAction(state,action,key));
-        if (button.hasAttribute('data-interco-next') && state.nextOffset != null)
-            void runIntercoWorkspace(state, () => readIntercoOrderPage(state,state.nextOffset));
     };
 }
 
@@ -223,12 +200,12 @@ function renderIntercoPoWorkspace(view, context) {
     const {host,port} = context;
     host.innerHTML = intercoWorkspaceMarkup();
     const controller = new AbortController();
-    const state = {...context, controller, signal:controller.signal, orders:[], generation:0, nextOffset:null,
+    const state = {...context, controller, signal:controller.signal, orders:[], generation:0,
         current: () => Boolean(port.readScope()) && !controller.signal.aborted,
         api:createIntercoPoApi(port), schedule:createProdScheduleApi(port), lane:host.querySelector('select'),
         status:host.querySelector('[data-interco-status]'), section:host.querySelector('[data-interco-detail]')};
     mountedIntercoWorkspace = state;
     bindIntercoWorkspace(state);
-    void runIntercoWorkspace(state, () => readIntercoOrderPage(state,0));
+    void runIntercoWorkspace(state, () => readIntercoOrders(state));
     return true;
 }

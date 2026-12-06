@@ -1,11 +1,12 @@
 const PAGE_SIZE = 100;
+const FULL_LIST_SIZE = 1000;
 const REQUEST_OPTIONS = Object.freeze({ cache: 'no-store', referrerPolicy: 'no-referrer', includeSession: false });
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
 const CACHE_NAME = 'bloomscapes-staging-schedule-pages-v1';
 const STAGING_FILTERS = new Set([
     'warehouseid', 'itemcode', 'sched_line_id', 'po_id', 'shipment_id', 'row_id', 'unique_id',
-    'provisional', 'issue_status', 'station',
+    'provisional', 'issue_status', 'station', 'schedule_row_id', 'farm',
 ]);
 
 const INTERCO_RELATIONS = Object.freeze({
@@ -23,18 +24,18 @@ const LEGACY_PO = Object.freeze({
     prePost: 'gnc_10_ph_pre_post_po',
 });
 
-function assertPageOffset(offset) {
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000) {
-        throw new RangeError('The staging page offset must be between 0 and 10000.');
+function assertPageOffset(offset, fullList) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || (!fullList && offset > 10000)) {
+        throw new RangeError('Invalid staging page offset.');
     }
 }
 
-function responsePage(rows, offset, watermarkColumn, source) {
-    if (!Array.isArray(rows) || rows.length > PAGE_SIZE) throw new Error('Invalid staging page response.');
+function responsePage(rows, offset, watermarkColumn, source, size) {
+    if (!Array.isArray(rows) || rows.length > size) throw new Error('Invalid staging page response.');
     return {
         rows,
         source,
-        nextOffset: rows.length === PAGE_SIZE ? offset + PAGE_SIZE : null,
+        nextOffset: rows.length === size ? offset + size : null,
         watermark: watermarkColumn ? rows.at(-1)?.[watermarkColumn] ?? null : null,
     };
 }
@@ -75,21 +76,21 @@ async function retainSuccessfulPage(cacheStorage, key, rows) {
     }
 }
 
-async function readThroughCache(port, query, readRows, { signal, offset, watermarkColumn }) {
+async function readThroughCache(port, query, readRows, { signal, offset, watermarkColumn, size = PAGE_SIZE }) {
     const scope = port.readScope();
     assertReadScope(port, scope, signal);
     const cacheStorage = port.cacheStorage ?? globalThis.caches;
     const key = cacheRequestKey(scope, query);
     let page;
     try {
-        page = responsePage(await readRows(), offset, watermarkColumn, 'network');
+        page = responsePage(await readRows(), offset, watermarkColumn, 'network', size);
     } catch (error) {
         assertReadScope(port, scope, signal);
         if (!isTransientTransportFailure(error)) throw error;
         const cached = await readCachedPage(cacheStorage, key);
         assertReadScope(port, scope, signal);
         if (!Array.isArray(cached)) throw error;
-        return responsePage(cached, offset, watermarkColumn, 'cache');
+        return responsePage(cached, offset, watermarkColumn, 'cache', size);
     }
     assertReadScope(port, scope, signal);
     await retainSuccessfulPage(cacheStorage, key, page.rows);
@@ -114,14 +115,28 @@ function stagingPageBody(relation, filters, offset, after) {
     }
     return body;
 }
-function readStagingSchedulePage(port, relation, { offset = 0, after, signal, ...filters } = {}) {
-    assertPageOffset(offset);
+function readStagingSchedulePage(port, relation, { offset = 0, after, signal, fullList = false, ...filters } = {}) {
+    assertPageOffset(offset, fullList);
     const body = stagingPageBody(relation, filters, offset, after);
+    if (fullList) body.full_list = true;
     return readThroughCache(port, body, async () => {
         const reply = await port.postAppFunction(body, { ...REQUEST_OPTIONS, signal });
-        if (reply?.ok !== true) throw new Error('Staging app-api did not confirm the read.');
+        if (reply?.ok !== true || (fullList && reply.page_size !== FULL_LIST_SIZE)) {
+            throw new Error('Staging app-api did not confirm the requested page size.');
+        }
         return reply.data;
-    }, { signal, offset, watermarkColumn: 'updated_at' });
+    }, { signal, offset, watermarkColumn: 'updated_at', size: fullList ? FULL_LIST_SIZE : PAGE_SIZE });
+}
+async function collectStagingList(read, options) {
+    const rows = [];
+    let allNetwork = true;
+    for (let offset = 0; offset != null;) {
+        const page = await read({ ...options, offset });
+        rows.push(...page.rows);
+        allNetwork &&= page.source === 'network';
+        offset = page.nextOffset;
+    }
+    return { rows, allNetwork };
 }
 
 function prepareCommandArgs(args, required, optional) {
@@ -296,10 +311,7 @@ const DIVISIONS = Object.freeze({
     60: 'gnc_60_hl_prod_schedule',
 });
 const farmSnapshots = new Map();
-const pageSize = 100;
 const farmCodes = Object.fromEntries(Object.entries(DIVISIONS).map(([id, name]) => [id, name.split('_').slice(1, 3).join('-').toUpperCase()]));
-const lastOffset = 10000;
-const pagesPerBatch = 4;
 const snapshotFreshMs = 30000;
 
 function assertScheduleDivision(warehouseId) {
@@ -332,49 +344,12 @@ function retainFarmEntry(key) {
     return entry;
 }
 
-function mergeFarmPage(state, page, farm) {
-    if (state.done && page.rows.length) throw new Error('The staging schedule changed during paging.');
-    if (state.source && state.source !== page.source) {
-        throw Object.assign(new Error('Only part of the staging schedule could be refreshed.'), { code: 'MIXED_SCHEDULE' });
-    }
-    state.source = page.source;
-    for (const row of page.rows) {
-        if (row?.warehouseid !== farm || !row.sched_line_id || state.rows.has(row.sched_line_id)) {
-            throw new Error('The staging schedule page has invalid farm or line identities.');
-        }
-        state.rows.set(row.sched_line_id, row);
-    }
-    state.done = page.nextOffset == null;
-}
-
-async function fetchFarmPages(port, farm, signal) {
-    const fetchPage = offset => readDivisionSchedule(port, farm, { offset, signal });
-    const state = { rows: new Map(), done: false, source: '' };
-    mergeFarmPage(state, await fetchPage(0), farm);
-    for (let offset = pageSize; !state.done && offset <= lastOffset; offset += pageSize * pagesPerBatch) {
-        const offsets = Array.from({ length: pagesPerBatch }, (_, index) => offset + pageSize * index)
-            .filter(value => value <= lastOffset);
-        const pages = await Promise.all(offsets.map(fetchPage));
-        for (const page of pages) mergeFarmPage(state, page, farm);
-    }
-    if (!state.done) throw new Error('The staging schedule exceeds the available paging range.');
-    return { rows: [...state.rows.values()], source: state.source };
-}
-
-function canUseSavedFarm(error) {
-    return ['MIXED_SCHEDULE', 'TRANSPORT_TIMEOUT'].includes(error?.code)
-        || [502, 503, 504].includes(error?.status)
-        || (!error?.status && /failed to fetch|fetch failed|network(?:error| error| connection| request)|load failed|timed? out/i
-            .test(error?.message));
-}
-
 async function refreshFarmSnapshot(port, farm, scope, entry, flight, { signal }) {
     const previous = entry.snapshot;
     try {
-        const snapshot = await fetchFarmPages(port, farm, signal);
+        const snapshot = await fetchCompleteScheduleFarm(port, DIVISIONS[farm], farm, signal);
         if (requireFarmScope(port, farm, signal) !== scope) throw new Error('The active staging access scope changed.');
         if (entry.flight !== flight || entry.snapshot !== previous) return entry.snapshot ?? snapshot;
-        if (snapshot.source === 'cache' && previous) return { ...previous, source: 'cache' };
         entry.snapshot = snapshot;
         entry.freshUntil = snapshot.source === 'network' ? Date.now() + snapshotFreshMs : 0;
         return snapshot;
@@ -391,9 +366,13 @@ async function refreshFarmSnapshot(port, farm, scope, entry, flight, { signal })
     }
 }
 
-async function readFullFarmSchedule(port, farm, { signal, refresh = false } = {}) {
+async function readFullFarmSchedule(port, farm, options = {}) {
+    const {signal, refresh} = options;
     const scope = requireFarmScope(port, farm, signal);
     const entry = retainFarmEntry(JSON.stringify([scope, farm]));
+    const snapshotPort = port.snapshotRead || port;
+    if (snapshotPort.scheduleStore) return readDurableSchedule({port:snapshotPort,farm,scope,signal,key:'schedule-v109:'+scope,fetchPages:(activePort, activeFarm, activeSignal, revision) =>
+        fetchCompleteScheduleFarm(activePort, DIVISIONS[activeFarm], activeFarm, activeSignal, revision)},entry,options);
     if (!refresh && entry.snapshot && Date.now() < entry.freshUntil) return { ...entry.snapshot, source: 'cache' };
     if (entry.flight?.port === port && entry.flight.signal === signal && !signal?.aborted) return entry.flight.promise;
     const flight = { port, signal };
@@ -408,7 +387,7 @@ function updateFullFarmSchedule(port, farm, group, confirmedRows, visibleRows) {
     const rows = entry?.snapshot?.rows;
     const updated = replaceFarmGroup(rows, farm, group, confirmedRows);
     const visible = visibleRows && visibleRows !== rows ? replaceFarmGroup(visibleRows, farm, group, confirmedRows) : updated;
-    entry.snapshot = { ...entry.snapshot, rows: updated };
+    entry.snapshot = { ...entry.snapshot, revision:null, rows: updated };
     entry.freshUntil = Date.now() + snapshotFreshMs;
     return visible;
 }
@@ -434,7 +413,10 @@ async function executePlanting(call, port, args, options) {
     const entry = farmSnapshots.get(JSON.stringify([scope, args.p_farm]));
     const rows = entry?.snapshot?.rows;
     const line = rows?.find(row => row.schedule_row_id === receipt.row && row.sched_line_id === receipt.line);
-    if (line) Object.assign(line,args.p_command==='plant_source'?plantingSourceFields(line,receipt):plantingRollup(receipt));
+    if (line) {
+        Object.assign(line,args.p_command==='plant_source'?plantingSourceFields(line,receipt):plantingRollup(receipt));
+        entry.snapshot = {...entry.snapshot,revision:null};
+    }
     return receipt;
 }
 
@@ -442,7 +424,7 @@ function retainConfirmedAssignments(port, args, receipt) {
     const entry = farmSnapshots.get(JSON.stringify([port.readScope(), args.p_farm]));
     if (!entry?.snapshot) return;
     const ids = new Set(receipt.lines);
-    entry.snapshot = { ...entry.snapshot, rows: entry.snapshot.rows.map(row => ids.has(row.sched_line_id)
+    entry.snapshot = { ...entry.snapshot, revision:null, rows: entry.snapshot.rows.map(row => ids.has(row.sched_line_id)
         ? { ...row, ...confirmedRoute(row,receipt), locationcode: receipt.block } : row) };
 }
 function plantingOperation(call, command, port) {
@@ -482,7 +464,7 @@ async function savePlantingType(call, port, args, options) {
         throw new Error('Planting type receipt does not match the submitted command.');
     }
     const entry = farmSnapshots.get(JSON.stringify([port.readScope(), args.p_farm]));
-    if (entry?.snapshot) entry.snapshot = { ...entry.snapshot, rows: entry.snapshot.rows.map(row =>
+    if (entry?.snapshot) entry.snapshot = { ...entry.snapshot, revision:null, rows: entry.snapshot.rows.map(row =>
         row.sched_line_id === receipt.line ? { ...row, ...confirmedRoute(row,receipt), updated_at: receipt.updatedAt,
             source_metadata: { ...row.source_metadata, planting_type: receipt.type,
                 planting_type_updated_by: receipt.updatedBy, planting_type_updated_at: receipt.updatedAt } } : row) };
@@ -548,7 +530,9 @@ function getErpFarmReadContracts(farm) {
 function erpFarmReadQuery(table,column,order,farm,offset) {
     const allowed=getErpFarmReadContracts(farm).some(row=>row[1]===table && row[2]===column && row[3]===order);
     if (!allowed) throw new Error('Unknown farm dataset.');
-    const select=table==='gnc_fulfillment_work' ? ERP_PO_READ_COLUMNS : '*';
+    const inventory = table === 'ph_master_inventory' || table === 'gnc_all_master_inventory';
+    const select = inventory && typeof window !== 'undefined' ? window.AgMetricInventoryList.readColumns.join(',')
+        : table === 'gnc_fulfillment_work' ? ERP_PO_READ_COLUMNS : '*';
     const query=new URLSearchParams({select,order:order+'.asc',offset:String(offset),limit:'1000'});
     if (!['ph_master_inventory','ph_cav_import'].includes(table)) {
         query.set(column,'eq.'+(['farm_code','warehouse_id'].includes(column) ? farm : farm.slice(0,2)));

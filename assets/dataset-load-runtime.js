@@ -1,7 +1,9 @@
+/** @param {string} key Dataset key. @param {string} mode Required read coverage. @param {object} options Read ownership and transport options. @returns {Promise<boolean>} Whether the requested dataset is loaded. */
 async function ensureDatasetLoaded(key, mode = 'initial', options = {}) {
     if (RETIRED_DATASET_KEYS.has(String(key || '').trim())) return false;
     const definition = DATASET_DEFINITIONS[key];
     if (!definition) return false;
+    if (nativeFarmOwnsCompleteDataset(key)) return ensureNativeFarmDataset(key,options);
     if (!options.bypassLiveSyncCoordinator) {
         const coldLoad = getOwnedColdDatasetLoad(key,mode);
         if (coldLoad) return coldLoad;
@@ -89,7 +91,10 @@ async function fetchLegacyDatasetRows(plan) {
     const {key,definition,wantsFull,options,query,limit,fetchAll,firstPage} = plan;
     if (key === 'master' || key === 'avOpen') {
         const params = {dataset:key,projection:wantsFull ? 'full' : 'browse'};
-        if (wantsFull || fetchAll) return fetchAllInventoryReadRows('master_page',params,{...firstPage,limit:5000,pageConcurrency:8,requireComplete:true});
+        if (wantsFull || fetchAll) {
+            const pageConcurrency = options.retainOnGenerationChange ? 2 : 8;
+            return fetchAllInventoryReadRows('master_page',params,{...firstPage,limit:5000,pageConcurrency,requireComplete:true});
+        }
         const page = await fetchInventoryReadPage('master_page',params,Math.min(limit,500),0,{...firstPage,label:'Inventory rows'});
         Object.defineProperty(page.rows,'readMeta',{value:{projection:page.projection,fieldCoverage:page.fieldCoverage,columns:page.columns},enumerable:false});
         return page.rows;

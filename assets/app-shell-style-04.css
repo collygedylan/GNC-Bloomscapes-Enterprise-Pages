@@ -63,4 +63,9 @@
                 }
             }
         }
-    
+    @supports (content-visibility:auto) {
+    .request-av-option-full-card, .detail-av-option, .consolidation-destination, .inventory-report-card {
+        content-visibility:auto;
+        contain-intrinsic-size:auto 104px;
+    }
+}

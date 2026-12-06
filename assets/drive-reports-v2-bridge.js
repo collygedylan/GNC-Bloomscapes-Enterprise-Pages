@@ -54,42 +54,38 @@ function renderDriveRecordResults(tokenKey, container, crumb, rows, crumbText, r
     const input = Array.isArray(rows) ? rows : [];
     const safeRows = tokenKey === 'drive-loc-card' ? sortDriveLocationCards(input) : input;
     const nextOptions = options && typeof options === 'object' ? options : {};
-    const browsePage = getClientBrowsePage('drive', renderKey || `${tokenKey}:${crumbText}`, safeRows);
     const useSpreadsheet = !nextOptions.reportCards && isDriveSpreadsheetGridMode();
     const continuous = ['drive-main-card', 'drive-loc-card', 'drive-name-card'].includes(tokenKey) && !useSpreadsheet && !!window.GncCardWindow;
-    const renderedRows = continuous ? safeRows : browsePage.rows;
-    const pageFooter = continuous ? '' : renderClientBrowsePageFooter('drive', browsePage.key, safeRows.length, browsePage);
     const prefixHtml = String(nextOptions.prefixHtml || '');
     if (container && container.dataset) {
         container.dataset.driveDetailedRecords = 'true';
         container.dataset.driveDisplay = useSpreadsheet ? 'grid' : 'cards';
     }
-    const evidenceKey = continuous ? getCanonicalInventoryRevision() : buildDriveRenderKey('drive:visible-card-evidence','',renderedRows);
-    const displayRenderKey = `${String(renderKey || tokenKey)}::page:${browsePage.pageIndex}::${useSpreadsheet ? 'spreadsheet-v2' : 'cards-v1'}::${evidenceKey}`;
+    const evidenceKey = continuous ? getCanonicalInventoryRevision() : buildDriveRenderKey('drive:visible-card-evidence','',safeRows);
+    const displayRenderKey = `${String(renderKey || tokenKey)}::${useSpreadsheet ? 'spreadsheet-v2' : 'cards-v1'}::${evidenceKey}`;
     if (useSpreadsheet) {
         cancelChunkRenderWorkForContainer(container, String(tokenKey || 'drive-grid'));
-        applyDriveRenderMarkup(container, crumb, crumbText, `${prefixHtml}${buildDriveSpreadsheetTableHtml(renderedRows)}${pageFooter}`, displayRenderKey);
+        applyDriveRenderMarkup(container, crumb, crumbText, `${prefixHtml}${buildDriveSpreadsheetTableHtml(safeRows)}`, displayRenderKey);
         return true;
     }
     const renderRow = typeof nextOptions.renderRow === 'function'
         ? nextOptions.renderRow
         : ((item) => generateCard(item, 'drive', getDriveCardStatusClass(item, nextOptions.fallbackStatusClass || 'status-green')));
-    if (renderInventoryCardWindow(container, renderedRows, renderRow, {
+    if (renderInventoryCardWindow(container, safeRows, renderRow, {
         view:'drive', signature:displayRenderKey, estimatedHeight:Number(nextOptions.approxCardHeight)||310,
-        prefixHtml, footerHtml:pageFooter, progressive:continuous
+        prefixHtml, progressive:continuous
     })) { if(getCurrentVisibleViewId()==='drive'){syncDriveCrumb(crumb,crumbText);container.dataset.driveRenderKey=displayRenderKey;}return true; }
-    if (shouldUseChunkedCardRender(renderedRows.length, 90, 170)) {
+    if (shouldUseChunkedCardRender(safeRows.length, 90, 170)) {
         syncDriveCrumb(crumb, crumbText);
         if (container.dataset && container.dataset.driveRenderKey === displayRenderKey) return true;
         if (container.dataset) container.dataset.driveRenderKey = displayRenderKey;
-        renderMarkupChunkedByKey(tokenKey, container, crumb, renderedRows, crumbText, renderRow, {
+        renderMarkupChunkedByKey(tokenKey, container, crumb, safeRows, crumbText, renderRow, {
             approxCardHeight: Number(nextOptions.approxCardHeight) || 310,
-            prefixHtml,
-            onComplete: () => { if (pageFooter && container.dataset.driveRenderKey === displayRenderKey) container.insertAdjacentHTML('beforeend', pageFooter); }
+            prefixHtml
         });
         return true;
     }
-    applyDriveRenderMarkup(container, crumb, crumbText, `${prefixHtml}${renderedRows.map((item) => renderRow(item)).join('')}${pageFooter}`, displayRenderKey);
+    applyDriveRenderMarkup(container, crumb, crumbText, `${prefixHtml}${safeRows.map((item) => renderRow(item)).join('')}`, displayRenderKey);
     return true;
 }
 function syncDriveNameCatalogCompleteness(container) {

@@ -1,4 +1,4 @@
-import { canonicalAuraSize } from '../utils/auraLingo.js?v=AgData%20v3.1.107';
+import { canonicalAuraSize } from '../utils/auraLingo.js?v=AgData%20v3.1.109';
 export function createAuraConversation() {
   return { auraMode:'IDLE', party:null, lines:[], history:[], choice:null, resumeMode:null, consumedCommands:[], revision:0 };
 }
