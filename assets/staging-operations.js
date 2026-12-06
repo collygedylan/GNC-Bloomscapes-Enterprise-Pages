@@ -173,7 +173,7 @@
     permissionReads.set(client, entry);
     return entry.pending;
   }
-  async function readInspections({ client, farm }, check, receipts, history) {
+  async function readInspections({ client, farm }, check, receipts, history2) {
     const rows = [];
     const at = (/* @__PURE__ */ new Date()).toISOString();
     const size = 200;
@@ -181,11 +181,11 @@
     for (; ; ) {
       check();
       let query = client.from("grower_inspections").select(fields).eq("warehouse_id", farm).lte("inspected_at", at);
-      if (!history) query = query.gt("expires_at", at);
+      if (!history2) query = query.gt("expires_at", at);
       if (after) query = query.gt("id", after);
       const page = data(await query.order("id").limit(size));
       rows.push(...page);
-      if (page.length < size) return receipts.merge(rows, (row) => history || Date.parse(row.expires_at) > Date.parse(at));
+      if (page.length < size) return receipts.merge(rows, (row) => history2 || Date.parse(row.expires_at) > Date.parse(at));
       after = page.at(-1).id;
     }
   }
@@ -259,7 +259,7 @@
     }
     return {
       totals,
-      inspections: (history) => readInspections(context, check, receipts, history),
+      inspections: (history2) => readInspections(context, check, receipts, history2),
       ...inspectionCommands(context, check, receipts),
       ...growerNoteCommands(context, check)
     };
@@ -310,8 +310,8 @@
     const number2 = String(row.blocknumber ?? row.BLOCKNUMBER ?? "").trim();
     return alpha && number2 ? { alpha, number: number2, label: number2 + alpha } : null;
   }
-  function filterRows(rows, filters, now = Date.now()) {
-    return rows.filter((row) => (filters.history || Date.parse(row.expires_at) > now) && (!filters.category || row.category === filters.category) && (!filters.year || row.sale_year === filters.year) && (!filters.size || row.container_size === filters.size) && (!filters.matches || filters.matches(row, { alpha: row.blockalpha, number: row.blocknumber, label: row.block_label }))).sort((a, b) => Date.parse(b.inspected_at) - Date.parse(a.inspected_at) || a.id.localeCompare(b.id));
+  function filterRows(rows, filters2, now = Date.now()) {
+    return rows.filter((row) => (filters2.history || Date.parse(row.expires_at) > now) && (!filters2.category || row.category === filters2.category) && (!filters2.year || row.sale_year === filters2.year) && (!filters2.size || row.container_size === filters2.size) && (!filters2.matches || filters2.matches(row, { alpha: row.blockalpha, number: row.blocknumber, label: row.block_label }))).sort((a, b) => Date.parse(b.inspected_at) - Date.parse(a.inspected_at) || a.id.localeCompare(b.id));
   }
   function scanText(row, path) {
     const scan = row.ml_scan_result?.[path];
@@ -333,9 +333,9 @@
     try {
       const signed = await service.photos(row);
       if (!active() || expires <= Date.now()) return;
-      for (const record of signed) {
-        if (!record.signedUrl || record.error) continue;
-        figures.get(record.path)?.prepend(el("img", null, { src: record.signedUrl, alt: "Private grower photo", loading: "lazy", referrerpolicy: "no-referrer" }));
+      for (const record2 of signed) {
+        if (!record2.signedUrl || record2.error) continue;
+        figures.get(record2.path)?.prepend(el("img", null, { src: record2.signedUrl, alt: "Private grower photo", loading: "lazy", referrerpolicy: "no-referrer" }));
       }
     } catch {
       section.append(el("p", "Private thumbnails could not be loaded."));
@@ -537,6 +537,427 @@
     });
   }
 
+  // src/engine/prod-schedule-formulas.js
+  var DISCRIMINATORS = [
+    "warehouseid",
+    "itemcode",
+    "locationcode",
+    "lotcode",
+    "source",
+    "effective_plant_date",
+    "house_zone",
+    "source_cont_or_cell",
+    "desigcust",
+    "desigitem",
+    "sched_line_id"
+  ];
+  function scheduleDiscriminatorKey(row) {
+    return "[" + DISCRIMINATORS.map((field2) => JSON.stringify(row[field2] ?? null)).join(", ") + "]";
+  }
+  function isScheduleNumber(value) {
+    return Number.isFinite(value) && value >= 0;
+  }
+  function roundScheduleDecimal(value) {
+    const cents = value * 100;
+    return Math.round(cents + cents * Number.EPSILON) / 100;
+  }
+  function mediaVolume(row, container2, units) {
+    const ccy = row.source === "SH" || row.plant_method === "SH" ? container2?.shift_ccy_by_donor?.[row.donor_contsize + "/S"] : container2?.direct_ccy;
+    return isScheduleNumber(ccy) && ccy > 0 ? roundScheduleDecimal(units / ccy) : null;
+  }
+  function scaledQuantity(base, rate, round = Math.round) {
+    return isScheduleNumber(base) && isScheduleNumber(rate) ? round(base * rate) : null;
+  }
+  function ncAmendments(media, rates) {
+    return {
+      sand_yds: scaledQuantity(media, rates?.sand_yds_per_yd, roundScheduleDecimal),
+      coir_yds: scaledQuantity(media, rates?.coir_yds_per_yd, roundScheduleDecimal),
+      lime_lbs: scaledQuantity(media, rates?.lime_lbs_per_yd, roundScheduleDecimal),
+      micronutrients_lbs: scaledQuantity(media, rates?.micronutrients_lbs_per_yd, roundScheduleDecimal),
+      also4_lbs: scaledQuantity(media, rates?.also4_lbs_per_yd, roundScheduleDecimal)
+    };
+  }
+  function calculateScheduleFormulas(row, inputs = {}) {
+    const units = row.sched_planned_qty;
+    const propagationUnits = inputs.propagation_units ?? units;
+    const media = isScheduleNumber(units) ? mediaVolume(row, inputs.container, units) : null;
+    const cull = isScheduleNumber(inputs.cull_factor_pct) ? 1 + inputs.cull_factor_pct / 100 : null;
+    const cuttings = scaledQuantity(propagationUnits, inputs.cuttings_per_liner, (value) => value * 1.1);
+    const weight = inputs.window_shares?.[inputs.ddc_window_index];
+    const beds = isScheduleNumber(units) && isScheduleNumber(row.cpb) && row.cpb > 0 ? roundScheduleDecimal(units / row.cpb) : null;
+    return {
+      row_discriminator_key: scheduleDiscriminatorKey(row),
+      media_yds: media,
+      fert_lbs: scaledQuantity(media, inputs.fert_rate_lbs_yd ?? row.fert_lbs_per_yd, roundScheduleDecimal),
+      nc_amendments: row.warehouseid === 40 ? ncAmendments(media, inputs.nc_amendment_rates) : null,
+      x_liners_required: scaledQuantity(propagationUnits, 1.05),
+      x_cut_required: cuttings === null ? null : Math.round(cuttings),
+      gross_y_reserve_qty: scaledQuantity(units, cull),
+      beds_required: beds,
+      suggested_qty: scaledQuantity(inputs.ddc_total_qty ?? row.demand_qty, weight)
+    };
+  }
+
+  // src/engine/prod-schedule-planting-type-resolver.js
+  var text = (value) => String(value ?? "").trim().toUpperCase();
+  var marked = (value) => /^(?:X|Y|YES|TRUE|1)$/.test(text(value));
+  var container = (value) => /^(?:#\s*\d+[A-Z]*|\d+DP|\d+\s*(?:IN\.?|"))(?:\/S)?$/.test(text(value));
+  var heavyTarget = (value) => /^#(?:7|10|15|25|45)(?:$|\s)/.test(text(value));
+  function classifyPlantingType(source, targetSize) {
+    const label = text(source);
+    if (/\bDRILL SHIFT\b/.test(label)) return "S";
+    if (/\bSHOVEL SHIFT\b/.test(label)) return "SS";
+    const shift = /(?:\/S\b|\b(?:SH|SHIFT|SHIFTER|(?:NC|OK|TX|PUR)SHIFT)\b|^S$|^\.?Y$)/.test(label);
+    const direct = /\b(?:LD|LINERS?|PLUGS?|CUTTINGS?|(?:NC|OK|TX)?PROP|PURLINER|TRAYED|TRYD)\b/.test(label) || label === "L";
+    const bare = /\b(?:BR|BRS|BRL|BARE[- ]?ROOT|WHIPS?)\b/.test(label);
+    if (Number(shift) + Number(direct) + Number(bare) > 1) return null;
+    if (shift) return heavyTarget(targetSize) && /(?:#(?:3|5|7|10)|3DP)\s*\/S\b/.test(label) ? "SS" : "S";
+    if (bare) return "BR";
+    if (direct) return "LD";
+    return /^(?:>|CO|C\/O|CARRY[ -]?OVER|PUSH[ -]?BACK)$/.test(label) ? "CO" : null;
+  }
+  function exactKey(farm, item) {
+    const normalizedFarm = /^\d+/.exec(String(farm ?? ""))?.[0];
+    const normalizedItem = text(item);
+    return normalizedFarm && normalizedItem ? normalizedFarm + ":" + normalizedItem : null;
+  }
+  function workbookType(row, meta) {
+    const target = row.contsize || meta.size;
+    const source = text(meta.source || row.source);
+    const group = text(meta.csv_plant_group);
+    if (/\b(?:DRILL|SHOVEL) SHIFT\b/.test(group)) return classifyPlantingType(group, target);
+    if (/\bBR\b/.test(group) || /\.991(?:\.|$)/.test(row.itemcode)) return "BR";
+    if (/\bLD\b/.test(group)) return "LD";
+    const donorSize = container(meta.source_size) ? meta.source_size : meta.shift_from_contsize;
+    if (/^(?:NC|OK|TX|PUR)SHIFT$/.test(source) && container(donorSize)) {
+      return classifyPlantingType(text(donorSize).replace(/\/S$/, "") + "/S", target);
+    }
+    if (container(source)) return classifyPlantingType(source.replace(/\/S$/, "") + "/S", target);
+    const primary = classifyPlantingType(source, target);
+    if (primary && primary !== "CO") return primary;
+    if (/\b(?:LD|LINER|BR)\b.*(?:\/S\b|\bSH\b)/.test(source)) return "CONFLICT";
+    const extra = classifyPlantingType(meta.source_size, target);
+    if (extra === "BR") return extra;
+    const area = text(meta.area_management_group);
+    const direct = extra === "LD" || marked(meta.in_prop_schedule) || marked(meta.in_color_schedule) || (Number(row.warehouseid) !== 20 || !meta.shift) && Number(meta.cuttings) * Number(meta.liners_per) > 0 || /\b(?:L|LD|LINER)\b/.test(area);
+    const donor = [source, meta.source_size, meta.shift].find(container);
+    const shift = donor || marked(meta.shift) || text(meta.shift) === "SHIFT" || /\bSHIFT\b/.test(group + " " + area) || /\bS\b/.test(area) && container(meta.shift_from_contsize);
+    if (shift && direct) return "CONFLICT";
+    if (shift) return classifyPlantingType(text(donor || meta.shift_from_contsize).replace(/\/S$/, "") + "/S", target);
+    return direct ? "LD" : primary;
+  }
+  function resolvePlantingType(row, index) {
+    const meta = row.source_metadata ?? row.workbook_source?.values ?? {};
+    if (["LD", "S", "SS", "BR", "CO"].includes(meta.planting_type)) {
+      return { type: meta.planting_type, evidence: meta.planting_type_updated_by ? "MANUAL" : meta.planting_type_evidence || "SCHEDULE" };
+    }
+    const type = workbookType(row, meta);
+    if (type === "CONFLICT") return { type: null, evidence: "CONFLICTING_WORKBOOK" };
+    if (type) return { type, evidence: "WORKBOOK" };
+    const mined = index?.get(exactKey(row.warehouseid, row.itemcode));
+    if (mined?.size === 1) return { type: [...mined][0], evidence: "DRIVEAROUND" };
+    return { type: null, evidence: mined?.size > 1 ? "CONFLICTING_DRIVEAROUND" : "UNVERIFIED" };
+  }
+
+  // src/engine/prod-schedule-planting-ops-engine.js
+  var EPSILON = 1e-8;
+  var PLANTING_STAGES = Object.freeze(["CLEAR_BLOCK", "CONSOLIDATE", "DETAIL_BLOCK", "CAN_FILL", "PLANT"]);
+  var plantingTypes = ["LD", "S", "SS", "BR"];
+  var text2 = (value) => String(value ?? "").trim().toUpperCase();
+  var key = (...parts) => JSON.stringify(parts.map(text2));
+  function measured(value) {
+    if (typeof value !== "string" && typeof value !== "number" || text2(value) === "") return null;
+    const number2 = Number(value);
+    return isScheduleNumber(number2) ? number2 : null;
+  }
+  function normalizeBlock(value) {
+    const match = /^([A-Z]+)\.?0*(\d+)([A-Z]?)$/.exec(text2(value));
+    return match ? match[1] + match[2] + match[3] : null;
+  }
+  function normalizeExposure(value) {
+    const exposure = text2(value);
+    if (/^(?:OPEN|FULL SUN|SUN|OPEN SUN)$/.test(exposure)) return "OPEN";
+    if (/^73\s*%\s*SHADE$/.test(exposure)) return "SHADE_73";
+    if (/^(?:SHADE|SHADE HOUSE)$/.test(exposure)) return "SHADE";
+    if (/^(?:OWS|POLY|OWS\s*\/\s*POLY|OVERWINTERING)$/.test(exposure)) return "OWS";
+    return null;
+  }
+  var normalizeWaterBand = (value) => /^(?:VH|H|MH|M|ML|L|VL)$/.test(text2(value)) ? text2(value) : null;
+  function hydroCompatible(plant, site) {
+    const band = normalizeWaterBand(plant.cropWaterUse ?? plant.waterUse ?? plant.siteWaterUse);
+    const useMl = measured(plant.cropWaterMlPerDay ?? plant.waterMlPerDay ?? plant.siteWaterMlPerDay);
+    const restriction = text2(plant.cropExposure ?? plant.exposure);
+    const exposure = normalizeExposure(/^(?:|SUN[_/ ](?:OR )?SHADE)$/.test(restriction) ? plant.siteExposure : restriction);
+    const waterType = text2(plant.cropWaterType ?? plant.waterType ?? plant.siteWaterType);
+    const measures = band ? band === normalizeWaterBand(site.siteWaterUse ?? site.waterUse) : useMl > 0 && measured(site.siteWaterMlPerDay ?? site.waterMlPerDay) === useMl;
+    return measures && Boolean(exposure && exposure === normalizeExposure(site.siteExposure ?? site.exposure)) && (!waterType || waterType === text2(site.siteWaterType ?? site.waterType));
+  }
+  function requiredBeds(row) {
+    const quantity2 = measured(row.quantity);
+    const cpb = measured(row.cpb);
+    return quantity2 > 0 && cpb > 0 ? quantity2 / cpb : null;
+  }
+  function eligibleBlock(row, block) {
+    const type = row.plantingType ?? classifyPlantingType(row.source, row.contsize);
+    const sameType = plantingTypes.includes(type) && block.sourceCounts?.[type] > 0 && plantingTypes.every((other) => other === type || Number(block.sourceCounts[other] ?? 0) === 0);
+    return normalizeBlock(block.block) && sameType && !block.reserved && hydroCompatible(row, block) && key(row.farmCode) === key(block.farmCode);
+  }
+  var includesKey = (values, value) => Array.isArray(values) && text2(value) && values.some((entry) => text2(entry) === text2(value));
+  function affinity(row, block) {
+    return [
+      normalizeBlock(row.historicalBlockFallback) === normalizeBlock(block.block) ? Number(row.historicalBlockYear) === 2026 ? 2 : 1 : 0,
+      Number(includesKey(block.varieties, row.varietyCode)),
+      Number(includesKey(block.plantGroups, row.plantGroupCode)),
+      Number(includesKey(block.containerSizes, row.contsize))
+    ];
+  }
+  function compareBlocks(a, b) {
+    return b.affinity[0] - a.affinity[0] || b.affinity[1] - a.affinity[1] || b.affinity[2] - a.affinity[2] || b.affinity[3] - a.affinity[3] || b.bedsAvailable - a.bedsAvailable || a.block.block.localeCompare(b.block.block);
+  }
+  function recommendPlantingBlocks(row, blocks, inventory) {
+    const beds = requiredBeds(row);
+    if (beds === null || !["", "-", "0", "UNASSIGNED"].includes(text2(row.block))) return [];
+    return blocks.filter((block) => eligibleBlock(row, block)).map((block) => {
+      const clearance = planBlockClearance(block, blocks, inventory);
+      const bedsAvailable = clearance.ok ? clearance.bedsAvailable : measured(block.openBeds);
+      return { block, beds, bedsAvailable, clearance, affinity: affinity(row, block) };
+    }).filter((result) => result.bedsAvailable !== null && result.bedsAvailable + EPSILON >= beds).sort(compareBlocks);
+  }
+  var activeCrop = (row) => Boolean(text2(row.itemcode) && text2(row.locationcode) && text2(row.saleYear) && measured(row.ptronhand) > 0);
+  function groupSourceLots(rows) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const row of rows) {
+      const id = key(row.itemcode, row.locationcode, row.saleYear);
+      const group = groups.get(id) ?? { ...row, units: 0, beds: 0, requirements: [] };
+      group.units += Number(row.ptronhand);
+      group.beds += Number(row.ptronhand) / Number(row.cpb);
+      group.requirements.push(row);
+      groups.set(id, group);
+    }
+    return [...groups.values()].sort((a, b) => b.units - a.units || a.locationcode.localeCompare(b.locationcode));
+  }
+  function destinationFor(group, matching, capacity) {
+    const best = matching.filter((row) => text2(row.locationcode) !== text2(group.locationcode) && group.requirements.every((requirement) => hydroCompatible(requirement, row)) && measured(row.cpb) > 0 && capacity.has(normalizeBlock(row.block)) && capacity.get(normalizeBlock(row.block)) + EPSILON >= group.units / Number(row.cpb));
+    return best.sort((a, b) => Number(b.cpb) - Number(a.cpb) || a.locationcode.localeCompare(b.locationcode))[0];
+  }
+  function destinationInventory(inventory, block, capacity) {
+    const index = /* @__PURE__ */ new Map();
+    for (const row of inventory) {
+      if (key(row.farmCode) !== key(block.farmCode) || !activeCrop(row) || row.reserved || !capacity.has(normalizeBlock(row.block))) continue;
+      const id = key(row.itemcode, row.saleYear);
+      const group = index.get(id) ?? [];
+      group.push(row);
+      index.set(id, group);
+    }
+    return index;
+  }
+  function exactSourceRows(block, inventory) {
+    const expected = measured(block.ptronhand);
+    if (expected === null) return null;
+    const rows = inventory.filter((row) => key(row.farmCode) === key(block.farmCode) && normalizeBlock(row.block) === normalizeBlock(block.block));
+    if (rows.some((row) => measured(row.ptronhand) === null)) return null;
+    const active = rows.filter((row) => measured(row.ptronhand) > 0);
+    if (active.some((row) => !activeCrop(row) || !(measured(row.cpb) > 0))) return null;
+    const quantity2 = active.reduce((total, row) => total + Number(row.ptronhand), 0);
+    return Math.abs(quantity2 - expected) <= EPSILON ? active : null;
+  }
+  function planBlockClearance(block, blocks, inventory) {
+    const target = normalizeBlock(block.block);
+    const openBeds = measured(block.openBeds);
+    const bedCapacity = measured(block.bedCapacity);
+    const source = exactSourceRows(block, inventory);
+    if (!target || openBeds === null || bedCapacity === null || !source)
+      return { ok: false, reason: "UNVERIFIED_BLOCK_OCCUPANCY" };
+    const eligible = blocks.filter((candidate) => key(candidate.farmCode) === key(block.farmCode) && !candidate.reserved && normalizeBlock(candidate.block) && normalizeBlock(candidate.block) !== target && measured(candidate.openBeds) > 0);
+    const capacity = new Map(eligible.map((candidate) => [normalizeBlock(candidate.block), Number(candidate.openBeds)]));
+    const destinations = destinationInventory(inventory, block, capacity);
+    const moves = [];
+    const blocked = [];
+    for (const group of groupSourceLots(source)) {
+      const matching = destinations.get(key(group.itemcode, group.saleYear)) ?? [];
+      const destination = destinationFor(group, matching, capacity);
+      if (!destination) {
+        blocked.push({ itemcode: group.itemcode, saleYear: group.saleYear, location: group.locationcode });
+        continue;
+      }
+      const toBlock = normalizeBlock(destination.block);
+      capacity.set(toBlock, capacity.get(toBlock) - group.units / Number(destination.cpb));
+      moves.push({
+        itemcode: group.itemcode,
+        saleYear: group.saleYear,
+        units: group.units,
+        lots: group.requirements.map((lot) => lot.lotcode ?? null),
+        fromLocation: group.locationcode,
+        toLocation: destination.locationcode,
+        sourceBeds: group.beds
+      });
+    }
+    if (blocked.length)
+      return { ok: false, reason: "WHOLE_GROUP_DESTINATION_REQUIRED", location: blocked[0].location, blocked, moves };
+    const cleared = moves.reduce((total, move) => total + move.sourceBeds, 0);
+    return { ok: true, moves, bedsAvailable: Math.min(bedCapacity, openBeds + cleared) };
+  }
+  function canFillBatchKey(row) {
+    const rate = measured(row.fertilizerRate);
+    if (!text2(row.mediaType) || !text2(row.fertilizerType) || rate === null) return null;
+    return key(row.mediaType, row.fertilizerType, rate);
+  }
+  function buildCanFillBatches(rows) {
+    const batches = /* @__PURE__ */ new Map();
+    const unresolved = [];
+    for (const row of rows) {
+      const id = canFillBatchKey(row);
+      const cans = measured(row.quantity);
+      const yards = measured(row.mediaYards);
+      const pounds = measured(row.fertilizerTotal);
+      if (!id || !(cans > 0) || !text2(row.contsize) || yards === null || pounds === null) {
+        unresolved.push(row.id);
+        continue;
+      }
+      const batch = batches.get(id) ?? {
+        mediaType: row.mediaType,
+        fertilizerType: row.fertilizerType,
+        fertilizerRate: Number(row.fertilizerRate),
+        cans: 0,
+        mediaYards: 0,
+        fertilizerTotal: 0,
+        containers: /* @__PURE__ */ new Map()
+      };
+      batch.cans += cans;
+      batch.mediaYards += yards;
+      batch.fertilizerTotal += pounds;
+      const containerKey = key(row.contsize, row.containerColor);
+      const container2 = batch.containers.get(containerKey) ?? {
+        contsize: row.contsize,
+        color: row.containerColor ?? null,
+        cans: 0,
+        lines: []
+      };
+      container2.cans += cans;
+      container2.lines.push(row.id);
+      batch.containers.set(containerKey, container2);
+      batches.set(id, batch);
+    }
+    return { batches: [...batches.values()].map((batch) => ({ ...batch, containers: [...batch.containers.values()] })), unresolved };
+  }
+  function allocateShifters(lots, demand, available) {
+    if (!(demand > 0) || lots.reduce((total, lot) => total + available.get(lot), 0) < demand) return [];
+    const sources = [];
+    for (const lot of lots) {
+      const availableUnits = available.get(lot);
+      const units = Math.min(availableUnits, demand);
+      if (units <= 0) continue;
+      available.set(lot, availableUnits - units);
+      sources.push({ ...lot, units });
+      demand -= units;
+      if (demand === 0) break;
+    }
+    return sources;
+  }
+  function plantingInputs(row, inventory, available) {
+    const type = row.plantingType ?? classifyPlantingType(row.source, row.contsize);
+    if (type === "LD") {
+      return {
+        id: row.id,
+        type,
+        liner: row.linerSpec ?? null,
+        cutting: row.cuttingSpec ?? null,
+        tag: row.tagSpec ?? null,
+        stake: row.stakeSpec ?? null,
+        ready: Boolean(row.linerSpec || row.cuttingSpec)
+      };
+    }
+    if (type === "BR") return {
+      id: row.id,
+      type,
+      bareRoot: row.bareRootSpec ?? null,
+      tag: row.tagSpec ?? null,
+      stake: row.stakeSpec ?? null,
+      ready: Boolean(row.bareRootSpec)
+    };
+    const shifters = (type === "S" || type === "SS") && text2(row.shiftFromContsize) && text2(row.shiftFromItemcode) && text2(row.shiftFromSaleYear) ? inventory.filter((lot) => available.has(lot) && !lot.reserved && /(?:^|\.)Y$/i.test(text2(lot.lotcode)) && key(lot.farmCode, lot.itemcode, lot.contsize, lot.saleYear) === key(row.farmCode, row.shiftFromItemcode, row.shiftFromContsize, row.shiftFromSaleYear)) : [];
+    const sources = allocateShifters(shifters, Number(row.quantity), available);
+    return { id: row.id, type, shifters: sources, ready: sources.length > 0 };
+  }
+  function buildPlantingExecutionPlan(rows, block, blocks, inventory) {
+    const clearance = planBlockClearance(block, blocks, inventory);
+    const canFill2 = buildCanFillBatches(rows);
+    const available = new Map(inventory.filter(activeCrop).map((lot) => [lot, Number(lot.ptronhand)]));
+    const plant = rows.map((row) => plantingInputs(row, inventory, available));
+    const beds = rows.map(requiredBeds);
+    const totalBeds = beds.every((bed) => bed !== null) ? beds.reduce((total, bed) => total + bed, 0) : null;
+    const fits = clearance.ok && totalBeds !== null && totalBeds > 0 && totalBeds <= clearance.bedsAvailable + EPSILON && rows.every((row) => eligibleBlock(row, block));
+    const detail = rows.map((row, index) => ({
+      id: row.id,
+      beds: beds[index],
+      bedsPerSection: measured(row.bedsPerSection),
+      checks: ["GROUND", "POLY", "IRRIGATION"]
+    }));
+    return {
+      ok: fits && canFill2.unresolved.length === 0 && plant.every((row) => row.ready),
+      stages: [
+        { stage: "CLEAR_BLOCK", ok: clearance.ok, source: block.block },
+        { stage: "CONSOLIDATE", ...clearance },
+        { stage: "DETAIL_BLOCK", ok: fits, totalBeds, detail },
+        { stage: "CAN_FILL", ...canFill2 },
+        { stage: "PLANT", rows: plant }
+      ]
+    };
+  }
+
+  // src/engine/prod-schedule-planting-execution-engine.js
+  function plantingProgress(row, additional = 0) {
+    const total = Number(row.sched_planned_qty), before = Number(row.planted_qty ?? 0);
+    if (![total, before, additional].every(Number.isSafeInteger) || total < 1 || before < 0 || additional < 0 || before + additional > total) throw new RangeError("Quantity exceeds the remaining schedule.");
+    const planted = before + additional;
+    return { planted, remaining: total - planted, complete: planted === total };
+  }
+  function eligibleSub(row, candidate) {
+    const size = (value) => String(value ?? "").trim().replace(/\s+/g, "").toUpperCase();
+    return candidate?.warehouseid === row.warehouseid && !!size(row.contsize) && size(candidate.contsize) === size(row.contsize) && candidate.itemcode !== row.itemcode && Number.isFinite(Number(candidate.unit_list_price)) && Number(row.unit_list_price) > 0 && Number(candidate.unit_list_price) >= Number(row.unit_list_price);
+  }
+  function driveHeaderPreview(receipt) {
+    return Object.entries(receipt.headers).map(([key2, value]) => [key2.toUpperCase(), value ?? "\u2014"]);
+  }
+  function replaceFarmGroup(rows, farm, group, confirmedRows) {
+    const active = new Map(rows?.filter((row) => !row.retired_at && row.sched_planned_qty > 0 && row.planting_group_uid === group).map((row) => [row.sched_line_id, row]));
+    const replacement = new Map(confirmedRows.map((row) => [row.sched_line_id, row]));
+    const omitted = [...active.values()].filter((row) => !replacement.has(row.sched_line_id));
+    const total = confirmedRows.reduce((sum, row) => sum + row.sched_planned_qty, 0);
+    if (!group || !rows || !replacement.size || replacement.size !== confirmedRows.length || omitted.length > 1 || omitted.some((row) => !["UNSPLIT", "OPEN_BALANCE"].includes(row.row_split_role)) || confirmedRows.some((row) => row.warehouseid !== farm || row.planting_group_uid !== group || !active.has(row.sched_line_id) || row.row_split_role !== active.get(row.sched_line_id).row_split_role || row.retired_at || !(row.sched_planned_qty > 0) || row.group_planned_qty !== total)) {
+      throw new Error("Confirmed rows do not match the cached schedule planting group.");
+    }
+    return rows.flatMap((row) => active.has(row.sched_line_id) ? replacement.get(row.sched_line_id) ?? [] : row);
+  }
+  function plantingSourceFields(row, receipt) {
+    return {
+      target_plant_date: receipt.target_plant_date,
+      unit_list_price: receipt.unit_list_price,
+      source_metadata: { ...row.source_metadata, date_precision: receipt.date_precision }
+    };
+  }
+  function verifyPlantingResponse(receipt, args) {
+    if (receipt?.farm !== args.p_farm || receipt.line !== args.p_line || receipt.row !== args.p_row) throw new Error("Planting response has a different row or account.");
+    if (args.p_command === "plant_context") return;
+    if (args.p_command === "plant_source") {
+      if (args.p_target && receipt.target_plant_date !== args.p_target) throw new Error("Unconfirmed target date.");
+      if (args.p_price != null && Number(receipt.unit_list_price) !== args.p_price) throw new Error("Unconfirmed unit price.");
+      return;
+    }
+    if (receipt.commandId !== args.p_client_op_id || receipt.headers?.itemcode !== args.p_item || receipt.headers.ptronhand !== args.p_qty || receipt.headers.locationnotedate !== args.p_date || receipt.preview !== (args.p_command === "plant_preview")) throw new Error("Unconfirmed planting receipt.");
+    if (receipt.preview) return;
+    if (receipt.driveRow !== "schedule-" + args.p_client_op_id) throw new Error("Missing DriveAround row receipt.");
+  }
+  function plantingRollup(receipt) {
+    return {
+      planted_qty: receipt.planted_qty,
+      planted_qty_total: receipt.planted_qty,
+      remaining_qty: receipt.remaining_qty,
+      planting_complete: receipt.planting_complete,
+      has_substitute: receipt.has_substitute
+    };
+  }
+
   // src/core/interco-po-api.js
   var PAGE_SIZE = 100;
   var REQUEST_OPTIONS = Object.freeze({ cache: "no-store", referrerPolicy: "no-referrer", includeSession: false });
@@ -631,7 +1052,7 @@
     assertReadScope(port, scope2, signal);
     return page;
   }
-  function stagingPageBody(relation, filters, offset, after) {
+  function stagingPageBody(relation, filters2, offset, after) {
     const body = { action: "staging_schedule_read", relation, offset };
     if (after != null) {
       if (typeof after !== "string" || !TIMESTAMP.test(after) || !Number.isFinite(Date.parse(after))) {
@@ -639,7 +1060,7 @@
       }
       body.after = after;
     }
-    for (const [field2, value] of Object.entries(filters)) {
+    for (const [field2, value] of Object.entries(filters2)) {
       if (value === void 0) continue;
       if (!STAGING_FILTERS.has(field2) || !/^[a-z0-9_.:-]{1,180}$/i.test(String(value))) {
         throw new Error("Invalid staging page filter.");
@@ -648,9 +1069,9 @@
     }
     return body;
   }
-  function readStagingSchedulePage(port, relation, { offset = 0, after, signal, ...filters } = {}) {
+  function readStagingSchedulePage(port, relation, { offset = 0, after, signal, ...filters2 } = {}) {
     assertPageOffset(offset);
-    const body = stagingPageBody(relation, filters, offset, after);
+    const body = stagingPageBody(relation, filters2, offset, after);
     return readThroughCache(port, body, async () => {
       const reply = await port.postAppFunction(body, { ...REQUEST_OPTIONS, signal });
       if (reply?.ok !== true) throw new Error("Staging app-api did not confirm the read.");
@@ -667,11 +1088,11 @@
     }
     return structuredClone(args);
   }
-  function bindStagingScheduleRpc(port, command2, required, optional = []) {
+  function bindStagingScheduleRpc(port, command3, required, optional = []) {
     return async (args, { signal } = {}) => {
       const scope2 = port.readScope();
       assertReadScope(port, scope2, signal);
-      const body = { action: "staging_schedule_rpc", command: command2, args: prepareCommandArgs(args, required, optional) };
+      const body = { action: "staging_schedule_rpc", command: command3, args: prepareCommandArgs(args, required, optional) };
       const send = () => port.postAppFunction(body, { ...REQUEST_OPTIONS, signal });
       let receipt;
       try {
@@ -788,16 +1209,6 @@
     flight.promise = refreshFarmSnapshot(port, farm, scope2, entry, flight, { signal });
     return flight.promise;
   }
-  function replaceFarmGroup(rows, farm, group, confirmedRows) {
-    const active = new Map(rows?.filter((row) => !row.retired_at && row.sched_planned_qty > 0 && row.planting_group_uid === group).map((row) => [row.sched_line_id, row]));
-    const replacement = new Map(confirmedRows.map((row) => [row.sched_line_id, row]));
-    const omitted = [...active.values()].filter((row) => !replacement.has(row.sched_line_id));
-    const total = confirmedRows.reduce((sum, row) => sum + row.sched_planned_qty, 0);
-    if (!group || !rows || !replacement.size || replacement.size !== confirmedRows.length || omitted.length > 1 || omitted.some((row) => !["UNSPLIT", "OPEN_BALANCE"].includes(row.row_split_role)) || confirmedRows.some((row) => row.warehouseid !== farm || row.planting_group_uid !== group || !active.has(row.sched_line_id) || row.row_split_role !== active.get(row.sched_line_id).row_split_role || row.retired_at || !(row.sched_planned_qty > 0) || row.group_planned_qty !== total)) {
-      throw new Error("Confirmed rows do not match the cached schedule planting group.");
-    }
-    return rows.flatMap((row) => active.has(row.sched_line_id) ? replacement.get(row.sched_line_id) ?? [] : row);
-  }
   function updateFullFarmSchedule(port, farm, group, confirmedRows, visibleRows) {
     const scope2 = requireFarmScope(port, farm);
     const entry = farmSnapshots.get(JSON.stringify([scope2, farm]));
@@ -820,25 +1231,37 @@
       issue_status: status
     });
   }
+  async function executePlanting(call, port, args, options) {
+    const scope2 = requireFarmScope(port, args.p_farm, options?.signal);
+    const receipt = await call(args, options);
+    if (requireFarmScope(port, args.p_farm) !== scope2) throw new Error("Planting account changed.");
+    verifyPlantingResponse(receipt, args);
+    if (receipt.preview || args.p_command === "plant_context") return receipt;
+    const entry = farmSnapshots.get(JSON.stringify([scope2, args.p_farm]));
+    const rows = entry?.snapshot?.rows;
+    const line = rows?.find((row) => row.schedule_row_id === receipt.row && row.sched_line_id === receipt.line);
+    if (line) Object.assign(line, args.p_command === "plant_source" ? plantingSourceFields(line, receipt) : plantingRollup(receipt));
+    return receipt;
+  }
   function retainConfirmedAssignments(port, args, receipt) {
     const entry = farmSnapshots.get(JSON.stringify([port.readScope(), args.p_farm]));
     if (!entry?.snapshot) return;
     const ids = new Set(receipt.lines);
     entry.snapshot = { ...entry.snapshot, rows: entry.snapshot.rows.map((row) => ids.has(row.sched_line_id) ? { ...row, locationcode: receipt.block } : row) };
   }
-  function plantingOperation(call, command2, port) {
+  function plantingOperation(call, command3, port) {
     return async (args, options) => {
       assertScheduleDivision(args.p_farm);
-      const receipt = await call({ ...args, p_command: command2 }, options);
-      if (command2 === "read") {
+      const receipt = await call({ ...args, p_command: command3 }, options);
+      if (command3 === "read") {
         const validFarm = Array.isArray(receipt) && receipt.every((row) => row?.farmCode === farmCodes[args.p_farm]);
         if (!validFarm) throw new Error("Planting profiles response contains an invalid farm.");
         return receipt;
       }
-      if (receipt?.ok !== true || receipt.commandId !== args.p_client_op_id || receipt.farm !== args.p_farm || receipt.block !== args.p_block || command2 === "stage" && receipt.stage !== args.p_stage || command2 === "assign" && JSON.stringify(receipt.lines) !== JSON.stringify(args.p_lines)) {
+      if (receipt?.ok !== true || receipt.commandId !== args.p_client_op_id || receipt.farm !== args.p_farm || receipt.block !== args.p_block || command3 === "stage" && receipt.stage !== args.p_stage || command3 === "assign" && JSON.stringify(receipt.lines) !== JSON.stringify(args.p_lines)) {
         throw new Error("Planting operation receipt does not match the submitted command.");
       }
-      if (command2 === "assign") retainConfirmedAssignments(port, args, receipt);
+      if (command3 === "assign") retainConfirmedAssignments(port, args, receipt);
       return receipt;
     };
   }
@@ -877,9 +1300,27 @@
     const planting = rpc(
       "staging_planting_ops_v1",
       ["p_farm", "p_command"],
-      ["p_block", "p_after", "p_lines", "p_stage", "p_client_op_id", "p_items", "p_line", "p_type", "p_expected_type"]
+      [
+        "p_block",
+        "p_after",
+        "p_lines",
+        "p_stage",
+        "p_client_op_id",
+        "p_items",
+        "p_line",
+        "p_type",
+        "p_expected_type",
+        "p_row",
+        "p_item",
+        "p_qty",
+        "p_date",
+        "p_location",
+        "p_expected_price",
+        "p_search"
+      ]
     );
     return Object.freeze({
+      executePlanting: executePlanting.bind(null, planting, port),
       readSchedule: readDivisionSchedule.bind(null, port),
       readFullFarmSchedule: readFullFarmSchedule.bind(null, port),
       updateFullFarmSchedule: updateFullFarmSchedule.bind(null, port),
@@ -992,9 +1433,9 @@
       return stopRealtime();
     };
   }
-  function bindRotationalShearCommand(port, command2, additionalRequired = [], optional = []) {
+  function bindRotationalShearCommand(port, command3, additionalRequired = [], optional = []) {
     const locationKeys = ["p_warehouseid", "p_itemcode", "p_locationcode"];
-    const send = bindStagingScheduleRpc(port, command2, ["p_client_op_id", ...locationKeys, ...additionalRequired], optional);
+    const send = bindStagingScheduleRpc(port, command3, ["p_client_op_id", ...locationKeys, ...additionalRequired], optional);
     return async (input2, options) => {
       const { allowReviewSpill = false, ...submitted } = input2 ?? {};
       if (additionalRequired.length) submitted.p_allow_review_spill ??= allowReviewSpill;
@@ -1073,9 +1514,9 @@
     }
     return matrix;
   }
-  async function sendPermissionCommand(port, command2, username) {
+  async function sendPermissionCommand(port, command3, username) {
     if (!port.active()) throw new Error("The signed-in account changed.");
-    const response = await port.send({ action: permissionAction, ...command2 });
+    const response = await port.send({ action: permissionAction, ...command3 });
     if (!port.active()) throw new Error("The signed-in account changed.");
     if (response?.ok !== true) throw new Error(response?.message || "Production Schedule permissions are unavailable.");
     return verifyPermissionReceipt(response.data, username);
@@ -1179,67 +1620,6 @@
       },
       canWrite: native.username === "dylan_collyge"
     };
-  }
-
-  // src/engine/prod-schedule-planting-type-resolver.js
-  var text = (value) => String(value ?? "").trim().toUpperCase();
-  var marked = (value) => /^(?:X|Y|YES|TRUE|1)$/.test(text(value));
-  var container = (value) => /^(?:#\s*\d+[A-Z]*|\d+DP|\d+\s*(?:IN\.?|"))(?:\/S)?$/.test(text(value));
-  var heavyTarget = (value) => /^#(?:7|10|15|25|45)(?:$|\s)/.test(text(value));
-  function classifyPlantingType(source, targetSize) {
-    const label = text(source);
-    if (/\bDRILL SHIFT\b/.test(label)) return "S";
-    if (/\bSHOVEL SHIFT\b/.test(label)) return "SS";
-    const shift = /(?:\/S\b|\b(?:SH|SHIFT|SHIFTER|(?:NC|OK|TX|PUR)SHIFT)\b|^S$|^\.?Y$)/.test(label);
-    const direct = /\b(?:LD|LINERS?|PLUGS?|CUTTINGS?|(?:NC|OK|TX)?PROP|PURLINER|TRAYED|TRYD)\b/.test(label) || label === "L";
-    const bare = /\b(?:BR|BRS|BRL|BARE[- ]?ROOT|WHIPS?)\b/.test(label);
-    if (Number(shift) + Number(direct) + Number(bare) > 1) return null;
-    if (shift) return heavyTarget(targetSize) && /(?:#(?:3|5|7|10)|3DP)\s*\/S\b/.test(label) ? "SS" : "S";
-    if (bare) return "BR";
-    if (direct) return "LD";
-    return /^(?:>|CO|C\/O|CARRY[ -]?OVER|PUSH[ -]?BACK)$/.test(label) ? "CO" : null;
-  }
-  function exactKey(farm, item) {
-    const normalizedFarm = /^\d+/.exec(String(farm ?? ""))?.[0];
-    const normalizedItem = text(item);
-    return normalizedFarm && normalizedItem ? normalizedFarm + ":" + normalizedItem : null;
-  }
-  function workbookType(row, meta) {
-    const target = row.contsize || meta.size;
-    const source = text(meta.source || row.source);
-    const group = text(meta.csv_plant_group);
-    if (/\b(?:DRILL|SHOVEL) SHIFT\b/.test(group)) return classifyPlantingType(group, target);
-    if (/\bBR\b/.test(group) || /\.991(?:\.|$)/.test(row.itemcode)) return "BR";
-    if (/\bLD\b/.test(group)) return "LD";
-    const donorSize = container(meta.source_size) ? meta.source_size : meta.shift_from_contsize;
-    if (/^(?:NC|OK|TX|PUR)SHIFT$/.test(source) && container(donorSize)) {
-      return classifyPlantingType(text(donorSize).replace(/\/S$/, "") + "/S", target);
-    }
-    if (container(source)) return classifyPlantingType(source.replace(/\/S$/, "") + "/S", target);
-    const primary = classifyPlantingType(source, target);
-    if (primary && primary !== "CO") return primary;
-    if (/\b(?:LD|LINER|BR)\b.*(?:\/S\b|\bSH\b)/.test(source)) return "CONFLICT";
-    const extra = classifyPlantingType(meta.source_size, target);
-    if (extra === "BR") return extra;
-    const area = text(meta.area_management_group);
-    const direct = extra === "LD" || marked(meta.in_prop_schedule) || marked(meta.in_color_schedule) || (Number(row.warehouseid) !== 20 || !meta.shift) && Number(meta.cuttings) * Number(meta.liners_per) > 0 || /\b(?:L|LD|LINER)\b/.test(area);
-    const donor = [source, meta.source_size, meta.shift].find(container);
-    const shift = donor || marked(meta.shift) || text(meta.shift) === "SHIFT" || /\bSHIFT\b/.test(group + " " + area) || /\bS\b/.test(area) && container(meta.shift_from_contsize);
-    if (shift && direct) return "CONFLICT";
-    if (shift) return classifyPlantingType(text(donor || meta.shift_from_contsize).replace(/\/S$/, "") + "/S", target);
-    return direct ? "LD" : primary;
-  }
-  function resolvePlantingType(row, index) {
-    const meta = row.source_metadata ?? row.workbook_source?.values ?? {};
-    if (["LD", "S", "SS", "BR", "CO"].includes(meta.planting_type)) {
-      return { type: meta.planting_type, evidence: meta.planting_type_updated_by ? "MANUAL" : meta.planting_type_evidence || "SCHEDULE" };
-    }
-    const type = workbookType(row, meta);
-    if (type === "CONFLICT") return { type: null, evidence: "CONFLICTING_WORKBOOK" };
-    if (type) return { type, evidence: "WORKBOOK" };
-    const mined = index?.get(exactKey(row.warehouseid, row.itemcode));
-    if (mined?.size === 1) return { type: [...mined][0], evidence: "DRIVEAROUND" };
-    return { type: null, evidence: mined?.size > 1 ? "CONFLICTING_DRIVEAROUND" : "UNVERIFIED" };
   }
 
   // src/engine/prod-schedule-drill-engine.js
@@ -1469,65 +1849,227 @@
     return { groups: [], sizes, rows, totals: measure(rows) };
   }
 
-  // src/engine/prod-schedule-formulas.js
-  var DISCRIMINATORS = [
-    "warehouseid",
-    "itemcode",
-    "locationcode",
-    "lotcode",
-    "source",
-    "effective_plant_date",
-    "house_zone",
-    "source_cont_or_cell",
-    "desigcust",
-    "desigitem",
-    "sched_line_id"
-  ];
-  function scheduleDiscriminatorKey(row) {
-    return "[" + DISCRIMINATORS.map((field2) => JSON.stringify(row[field2] ?? null)).join(", ") + "]";
+  // src/views/prod-schedule-planting-recorder.js
+  function localPlantingDay(date = /* @__PURE__ */ new Date()) {
+    return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
   }
-  function isScheduleNumber(value) {
-    return Number.isFinite(value) && value >= 0;
+  function plantingStatus(row, pending = 0) {
+    const p = plantingProgress(row, pending);
+    const text3 = p.planted + " / " + row.sched_planned_qty;
+    if (pending) return text3 + " \xB7 Saving\u2026";
+    if (p.complete) return text3 + " \u2713 Complete" + (row.has_substitute ? " [SUB]" : "");
+    return text3 + (p.planted ? " (" + p.remaining + " Left)" : "");
   }
-  function roundScheduleDecimal(value) {
-    const cents = value * 100;
-    return Math.round(cents + cents * Number.EPSILON) / 100;
+  var documentBadges = /* @__PURE__ */ new WeakMap();
+  function badgeRefs(doc, id) {
+    let rows = documentBadges.get(doc);
+    if (!rows) {
+      rows = /* @__PURE__ */ new Map();
+      documentBadges.set(doc, rows);
+    }
+    let refs = rows.get(id);
+    if (!refs) {
+      refs = /* @__PURE__ */ new Set();
+      rows.set(id, refs);
+    }
+    for (const ref of refs) if (!ref.deref()) refs.delete(ref);
+    return refs;
   }
-  function mediaVolume(row, container2, units) {
-    const ccy = row.source === "SH" || row.plant_method === "SH" ? container2?.shift_ccy_by_donor?.[row.donor_contsize + "/S"] : container2?.direct_ccy;
-    return isScheduleNumber(ccy) && ccy > 0 ? roundScheduleDecimal(units / ccy) : null;
+  function paintPlantingProgress(host, row, pending) {
+    const refs = documentBadges.get(host.ownerDocument)?.get(row.schedule_row_id);
+    if (!refs) return;
+    const value = plantingStatus(row, pending);
+    for (const ref of refs) {
+      const badge = ref.deref();
+      if (!badge) refs.delete(ref);
+      else if (host.contains(badge)) badge.textContent = value;
+    }
   }
-  function scaledQuantity(base, rate, round = Math.round) {
-    return isScheduleNumber(base) && isScheduleNumber(rate) ? round(base * rate) : null;
+  function plantingLabel(parent, row) {
+    const badge = appendProdScheduleElement(parent, "span", plantingStatus(row));
+    badge.dataset.plantingProgress = row.schedule_row_id ?? "";
+    if (row.schedule_row_id) badgeRefs(parent.ownerDocument, row.schedule_row_id).add(new WeakRef(badge));
+    return badge;
   }
-  function ncAmendments(media, rates) {
+  function command(s, mode, fields3) {
+    return s.context.send({
+      p_command: mode,
+      p_farm: s.row.warehouseid,
+      p_line: s.row.sched_line_id,
+      p_row: s.row.schedule_row_id,
+      ...fields3
+    });
+  }
+  function alive(s) {
+    return s.root.isConnected && s.context.current();
+  }
+  function history(s, rows) {
+    s.history.replaceChildren();
+    for (const e of rows) appendProdScheduleElement(s.history, "li", e.date + " \xB7 " + e.qty + " \xD7 " + e.item + (e.sub ? " [SUB]" : "") + " \xB7 " + e.driveRow);
+    if (!rows.length) appendProdScheduleElement(s.history, "li", "No planting events recorded.");
+  }
+  function addCandidate(s, c) {
+    if (!eligibleSub(s.row, c)) return;
+    const delta = Number(c.unit_list_price) - s.row.unit_list_price;
+    const label = c.itemcode + " \xB7 " + c.commonname + " \xB7 " + c.contsize + " \xB7 $" + Number(c.unit_list_price).toFixed(2) + " vs $" + Number(s.row.unit_list_price).toFixed(2) + " (+$" + delta.toFixed(2) + "/unit)";
+    appendProdScheduleElement(s.items, "option", label).value = c.itemcode;
+  }
+  async function loadContext(s, more = false) {
+    const generation = ++s.searchRevision;
+    try {
+      const data2 = await command(s, "plant_context", { p_search: s.search?.value ?? "", p_after: more ? s.after : "" });
+      if (!alive(s) || generation !== s.searchRevision) return;
+      history(s, data2.events);
+      if (!s.items) return;
+      if (!more) s.items.replaceChildren();
+      for (const c of data2.candidates) addCandidate(s, c);
+      s.after = data2.candidates.at(-1)?.itemcode ?? "";
+      s.next.hidden = data2.candidates.length !== 40;
+      if (s.sub && !s.items.length) s.status.textContent = "No eligible substitutes match.";
+    } catch (error) {
+      if (alive(s) && generation === s.searchRevision) s.status.textContent = error.message;
+    }
+  }
+  function invalidate(s) {
+    s.revision++;
+    s.preview = null;
+    s.id = null;
+    s.confirm.disabled = true;
+    s.fields.replaceChildren();
+  }
+  function selectMode(s, sub) {
+    if (s.saving) return;
+    s.sub = sub;
+    s.choices.hidden = !sub;
+    s.original.setAttribute("aria-pressed", String(!sub));
+    s.substitute.setAttribute("aria-pressed", String(sub));
+    s.confirm.textContent = sub ? "Confirm Sub Planting" : "Confirm Planting";
+    invalidate(s);
+  }
+  function argumentsFor(s) {
     return {
-      sand_yds: scaledQuantity(media, rates?.sand_yds_per_yd, roundScheduleDecimal),
-      coir_yds: scaledQuantity(media, rates?.coir_yds_per_yd, roundScheduleDecimal),
-      lime_lbs: scaledQuantity(media, rates?.lime_lbs_per_yd, roundScheduleDecimal),
-      micronutrients_lbs: scaledQuantity(media, rates?.micronutrients_lbs_per_yd, roundScheduleDecimal),
-      also4_lbs: scaledQuantity(media, rates?.also4_lbs_per_yd, roundScheduleDecimal)
+      p_item: s.sub ? s.items.value : s.row.itemcode,
+      p_qty: Number(s.qty.value),
+      p_date: s.date.value,
+      p_location: s.location.value.trim().toUpperCase(),
+      p_client_op_id: s.id ??= crypto.randomUUID()
     };
   }
-  function calculateScheduleFormulas(row, inputs = {}) {
-    const units = row.sched_planned_qty;
-    const propagationUnits = inputs.propagation_units ?? units;
-    const media = isScheduleNumber(units) ? mediaVolume(row, inputs.container, units) : null;
-    const cull = isScheduleNumber(inputs.cull_factor_pct) ? 1 + inputs.cull_factor_pct / 100 : null;
-    const cuttings = scaledQuantity(propagationUnits, inputs.cuttings_per_liner, (value) => value * 1.1);
-    const weight = inputs.window_shares?.[inputs.ddc_window_index];
-    const beds = isScheduleNumber(units) && isScheduleNumber(row.cpb) && row.cpb > 0 ? roundScheduleDecimal(units / row.cpb) : null;
-    return {
-      row_discriminator_key: scheduleDiscriminatorKey(row),
-      media_yds: media,
-      fert_lbs: scaledQuantity(media, inputs.fert_rate_lbs_yd ?? row.fert_lbs_per_yd, roundScheduleDecimal),
-      nc_amendments: row.warehouseid === 40 ? ncAmendments(media, inputs.nc_amendment_rates) : null,
-      x_liners_required: scaledQuantity(propagationUnits, 1.05),
-      x_cut_required: cuttings === null ? null : Math.round(cuttings),
-      gross_y_reserve_qty: scaledQuantity(units, cull),
-      beds_required: beds,
-      suggested_qty: scaledQuantity(inputs.ddc_total_qty ?? row.demand_qty, weight)
+  async function preview2(s) {
+    const revision = ++s.revision;
+    s.confirm.disabled = true;
+    s.status.textContent = "Checking DriveAround row\u2026";
+    try {
+      const args = argumentsFor(s);
+      const result = await command(s, "plant_preview", args);
+      if (!alive(s) || revision !== s.revision) return;
+      s.preview = { ...args, p_expected_price: result.headers.listprice };
+      s.fields.replaceChildren();
+      for (const [key2, value] of driveHeaderPreview(result)) appendProdScheduleElement(s.fields, "li", key2 + " \xB7 " + value);
+      s.confirm.disabled = false;
+      s.status.textContent = "Review the new DriveAround row and confirm.";
+    } catch (error) {
+      if (alive(s) && revision === s.revision) s.status.textContent = error.message;
+    }
+  }
+  async function record(s) {
+    if (!s.preview || s.saving || !alive(s)) return;
+    s.saving = true;
+    s.controls.setAttribute("aria-disabled", "true");
+    const args = s.preview;
+    s.context.progress(s.row, args.p_qty);
+    try {
+      await Promise.resolve();
+      if (!alive(s)) return;
+      const receipt = await command(s, "plant_record", args);
+      if (!s.context.current()) return;
+      s.context.confirm(s.row, receipt);
+      if (!alive(s)) return;
+      s.status.textContent = "Created DriveAround row " + receipt.driveRow;
+      s.qty.value = receipt.remaining_qty;
+      invalidate(s);
+      s.controls.hidden = receipt.planting_complete;
+      void loadContext(s);
+    } catch (error) {
+      if (alive(s)) s.status.textContent = error.message;
+    } finally {
+      s.saving = false;
+      s.controls.removeAttribute("aria-disabled");
+      if (s.context.current()) s.context.progress(s.row, 0);
+    }
+  }
+  function mountItems(s) {
+    s.choices = appendProdScheduleElement(s.controls, "div");
+    s.search = scheduleInput(s.choices, "Find substitute", "search", "");
+    scheduleButton(s.choices, "Search catalog").onclick = () => {
+      invalidate(s);
+      void loadContext(s);
     };
+    s.items = appendProdScheduleElement(s.choices, "select");
+    s.items.setAttribute("aria-label", "Eligible substitute item");
+    s.next = scheduleButton(s.choices, "Next catalog page");
+    s.next.onclick = () => {
+      void loadContext(s, true);
+    };
+  }
+  function protectSavingControls(s) {
+    const block = (event) => {
+      if (!s.saving || event.key === "Tab") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    for (const type of ["pointerdown", "click", "keydown", "beforeinput", "paste", "drop"]) {
+      s.controls.addEventListener(type, block, true);
+    }
+  }
+  function mountFields(s) {
+    s.controls = appendProdScheduleElement(s.root, "fieldset");
+    protectSavingControls(s);
+    s.original = scheduleButton(s.controls, "Plant Scheduled Item");
+    s.substitute = scheduleButton(s.controls, "Plant Substitute (Sub)");
+    s.original.onclick = () => selectMode(s, false);
+    s.substitute.disabled = !(Number(s.row.unit_list_price) > 0);
+    if (s.substitute.disabled) appendProdScheduleElement(s.controls, "p", "Verified unit list price required on scheduled line before substituting (>= Unit $ rule).");
+    s.substitute.onclick = () => selectMode(s, true);
+    mountItems(s);
+    s.qty = scheduleInput(s.controls, "Qty Planted", "number", plantingProgress(s.row).remaining, true);
+    s.qty.min = "1";
+    s.qty.step = "1";
+    s.qty.max = s.qty.value;
+    s.date = scheduleInput(s.controls, "Planting Date", "date", localPlantingDay(), true);
+    s.location = scheduleInput(s.controls, "Block / Location", "text", s.row.locationcode || "", true);
+    s.location.placeholder = "E.08.000";
+    scheduleButton(s.controls, "Preview DriveAround row").onclick = () => {
+      void preview2(s);
+    };
+    s.fields = appendProdScheduleElement(s.controls, "ul");
+    s.confirm = scheduleButton(s.controls, "Confirm Planting");
+    s.confirm.onclick = () => {
+      void record(s);
+    };
+    s.controls.addEventListener("input", () => invalidate(s));
+    selectMode(s, false);
+  }
+  function mountPlantingRecorder(host, row, context) {
+    const root = host.ownerDocument.createElement("section");
+    root.className = "prod-planting-recorder";
+    root.addEventListener("click", (event) => event.stopPropagation());
+    root.setAttribute("aria-label", "Record planting");
+    appendProdScheduleElement(root, "h3", "PS " + row.sched_line_id);
+    plantingLabel(root, row);
+    const s = { root, row, context, revision: 0, searchRevision: 0 };
+    if (context.level === "FULL_EDIT" && !row.planting_complete && row.schedule_row_id) {
+      mountFields(s);
+    }
+    s.status = appendProdScheduleElement(root, "p");
+    s.status.setAttribute("role", "status");
+    appendProdScheduleElement(root, "h4", "Planting Events & Created DriveAround Rows");
+    s.history = appendProdScheduleElement(root, "ol");
+    host.append(root);
+    if (row.schedule_row_id) queueMicrotask(() => {
+      if (alive(s)) void loadContext(s);
+    });
+    return root;
   }
 
   // src/engine/prod-schedule-cost-and-cascade.js
@@ -1948,11 +2490,11 @@
     }
   }
   function confirmScheduleCf(context, group, values, operationId) {
-    const command2 = prepareScheduleCfEdit(context.port, group, { ...values, operationId });
+    const command3 = prepareScheduleCfEdit(context.port, group, { ...values, operationId });
     const previous = new Map(group.map((row) => [row.sched_line_id, row]));
-    return command2.submit().then((receipt) => ({
+    return command3.submit().then((receipt) => ({
       receipt,
-      rows: command2.rows.map((row) => {
+      rows: command3.rows.map((row) => {
         const prior = previous.get(row.sched_line_id);
         const changed = prior.sched_planned_qty !== row.sched_planned_qty;
         return {
@@ -2043,6 +2585,7 @@
   function openProdScheduleRowEditor(line, context, row, group) {
     if (!context.current() || context.level === "HIDDEN" || line.nextElementSibling?.hasAttribute("data-schedule-editor-row")) return;
     const editor = prepareInlineEditor(line, row);
+    if (context.recording) mountPlantingRecorder(editor.dialog, row, context.recording);
     mountTypeReview(editor, context, row);
     const formula = add(editor.dialog, "p");
     const crew = add(editor.dialog, "p");
@@ -2151,95 +2694,11 @@
     }
   }
 
-  // src/ui/table-mgmt-nursery-physics.js
-  var shiftedContainerDonors = Object.freeze([
-    "#1/S",
-    "#1DP/S",
-    "#2/S",
-    "#2DP/S",
-    "#3/S",
-    "#3DP/S",
-    "#5/S",
-    "#5DP/S",
-    "#7/S",
-    "#7DP/S",
-    "#10/S",
-    "#15/S",
-    "8/S",
-    "QT/S"
-  ]);
-  var stagingNurseryLookups = Object.freeze([
-    { key: "ph_nursery_items_cpb", title: "CPB Spacing Tiers", division: true, fields: [
-      ["itemcode", "Item Code"],
-      ["contsize", "Container"],
-      ["cpb_standard", "Standard"],
-      ["cpb_tight_c", "Tight (C)"],
-      ["cpb_wide_w", "Wide (W)"],
-      ["cpb_very_wide_vw", "Very Wide (VW)"],
-      ["cpb_very_close_vc", "Very Close (VC)"],
-      ["cpb_after_spread", "After Spread"]
-    ] },
-    { key: "gnc_00_core_shift_cull_factors", title: ".Y Shift Cull Factors", division: true, fields: [
-      ["donor_contsize", "Donor"],
-      ["target_contsize", "Target"],
-      ["plant_method", "Plant Method"],
-      ["cull_factor_pct", "Cull Factor %"]
-    ] },
-    { key: "gnc_00_core_plt_grp_dates", title: "PltDate-PltGrp", division: true, fields: [
-      ["production_year", "Production Year"],
-      ["planting_group_code", "Planting Group"],
-      ["target_plant_date", "Plant Date"],
-      ["csv_sub_code", "CSV Sub Code"]
-    ] },
-    { key: "gnc_00_core_container_calcs", title: "Container Calcs", fields: [
-      ["contsize", "Container"],
-      ["variant_no", "Variant"],
-      ["description", "Description"],
-      ["direct_ccy", "Direct CCY"],
-      ...shiftedContainerDonors.map((donor) => ["shift_ccy_by_donor." + donor, donor])
-    ] },
-    { key: "gnc_00_core_item_demand_weights", title: "DDC Demand Weights", division: true, fields: [
-      ["itemcode", "Item Code"],
-      ["monthly_5yr_avg", "Monthly 5-Year Average"],
-      ["window_shares", "Demand Window Shares"]
-    ] }
-  ]);
-
-  // src/ui/staging-master-editor.js
-  var stagingMasterIdentity = {
-    ph_customer_consignee_sales_reps: ["warehouseid", "source_key"],
-    ph_company_directory_beds: ["warehouse_id", "location_code"],
-    ph_nursery_items_cpb: ["warehouseid", "itemcode"],
-    gnc_00_core_shift_cull_factors: ["warehouseid", "donor_contsize", "target_contsize", "plant_method"],
-    gnc_00_core_plt_grp_dates: ["warehouseid", "production_year", "planting_group_code"],
-    gnc_00_core_container_calcs: ["contsize", "variant_no"],
-    gnc_00_core_item_demand_weights: ["warehouseid", "itemcode", "source_revision"]
-  };
-
-  // src/ui/staging-master-save.js
-  function stageAliasRows(state, row, alias, lineIds) {
-    const ids = lineIds ? new Set(lineIds) : null;
-    return { ...state, rows: state.rows.map((line) => {
-      const eligible = line.warehouseid === row.warehouseid && line.row_split_role === "CUSTOMER_SPLIT" && !line.retired_at && !line.planting_completed_at && !line.alias_mapped && (ids ? ids.has(line.sched_line_id) : line.customer_schedule_alias === alias);
-      return eligible ? {
-        ...line,
-        coverage_source_key: row.source_key,
-        alias_mapped: true,
-        customername: row.customername,
-        consigneename: row.consigneename
-      } : line;
-    }) };
-  }
-  function applyStagingMasterCascade(state, relation, row, alias, lineIds) {
-    const prior = alias ? stageAliasRows(state, row, alias, lineIds) : state;
-    return recomputeClientStateAfterMasterEdit(relation, [row], prior);
-  }
-
   // src/views/prod-schedule-drill-cards.js
   var schedulePerspectives = { to: "Shift To Contsize", from: "Shift From Contsize" };
   var scheduleDrillModes = { common: "Common Name", block: "Block / Location" };
   var unitsFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-  var scheduleRowHeaders = ["Itemcode", "Common Name", "Block", "Lot / SY", "Container flow", "SCH Total", "Beds / CPB", "CF#"];
+  var scheduleRowHeaders = ["Itemcode", "Common Name", "Block", "Lot / SY", "Container flow", "SCH Total", "Beds / CPB", "CF#", "Target Plant Date", "Status / Progress", "Planting"];
   function scheduleNumber(value) {
     return value == null ? "\u2014" : unitsFormat.format(value);
   }
@@ -2268,12 +2727,12 @@
     strip.className = "prod-schedule-drill-controls";
     const perspective = mountToggle(strip, "Container perspective", schedulePerspectives, actions.perspective);
     const mode = mountToggle(strip, "Drill mode", scheduleDrillModes, actions.mode);
-    const filters = appendProdScheduleElement(strip, "div");
-    filters.className = "prod-schedule-toolbar";
-    const search = appendProdScheduleElement(appendProdScheduleElement(filters, "label", "Search schedule"), "input");
+    const filters2 = appendProdScheduleElement(strip, "div");
+    filters2.className = "prod-schedule-toolbar";
+    const search = appendProdScheduleElement(appendProdScheduleElement(filters2, "label", "Search schedule"), "input");
     search.type = "search";
     search.oninput = () => actions.search(search.value);
-    const season = appendProdScheduleElement(appendProdScheduleElement(filters, "label", "Season / Lot"), "select");
+    const season = appendProdScheduleElement(appendProdScheduleElement(filters2, "label", "Season / Lot"), "select");
     appendProdScheduleElement(season, "option", "All seasons / lots").value = "";
     season.onchange = () => actions.seasonLot(season.value);
     const breadcrumb = appendProdScheduleElement(strip, "nav");
@@ -2415,6 +2874,9 @@
     block.textContent = row.block;
     lot.textContent = row.seasonLot || "\u2014";
     paintFlowCell(flow, row);
+    line.cells[8].textContent = row.raw.target_plant_date || "Unscheduled";
+    plantingLabel(line.cells[9], row.raw);
+    if (row.raw.schedule_row_id) scheduleButton(line.cells[10], row.raw.planting_complete ? "History" : "+ Plant");
     paintScheduleLineMetrics(line, row);
   }
   function mountScheduleModeTabs(root, changed) {
@@ -2422,6 +2884,9 @@
     nav.setAttribute("aria-label", "Production Schedule mode");
     const drillTab = scheduleButton(nav, "Contsize Drill-Down");
     const plantingTab = scheduleButton(nav, "Planting & Block Prep");
+    const upcomingTab = scheduleButton(nav, "Upcoming Plantings");
+    const upcoming = appendProdScheduleElement(root, "section");
+    upcoming.hidden = true;
     const drill = appendProdScheduleElement(root, "div");
     const panel = appendProdScheduleElement(root, "section");
     panel.className = "prod-planting-ops";
@@ -2429,261 +2894,18 @@
     drillTab.setAttribute("aria-pressed", "true");
     plantingTab.setAttribute("aria-pressed", "false");
     const select = (active) => {
-      drill.hidden = active;
-      panel.hidden = !active;
+      upcoming.hidden = active !== "upcoming";
+      upcomingTab.setAttribute("aria-pressed", String(!upcoming.hidden));
+      drill.hidden = !!active;
+      panel.hidden = active !== true;
       drillTab.setAttribute("aria-pressed", String(!active));
-      plantingTab.setAttribute("aria-pressed", String(active));
+      plantingTab.setAttribute("aria-pressed", String(active === true));
       changed(active);
     };
     drillTab.onclick = () => select(false);
     plantingTab.onclick = () => select(true);
-    return { drill, panel };
-  }
-
-  // src/engine/prod-schedule-planting-ops-engine.js
-  var EPSILON = 1e-8;
-  var PLANTING_STAGES = Object.freeze(["CLEAR_BLOCK", "CONSOLIDATE", "DETAIL_BLOCK", "CAN_FILL", "PLANT"]);
-  var plantingTypes = ["LD", "S", "SS", "BR"];
-  var text2 = (value) => String(value ?? "").trim().toUpperCase();
-  var key = (...parts) => JSON.stringify(parts.map(text2));
-  function measured(value) {
-    if (typeof value !== "string" && typeof value !== "number" || text2(value) === "") return null;
-    const number2 = Number(value);
-    return isScheduleNumber(number2) ? number2 : null;
-  }
-  function normalizeBlock(value) {
-    const match = /^([A-Z]+)\.?0*(\d+)([A-Z]?)$/.exec(text2(value));
-    return match ? match[1] + match[2] + match[3] : null;
-  }
-  function normalizeExposure(value) {
-    const exposure = text2(value);
-    if (/^(?:OPEN|FULL SUN|SUN|OPEN SUN)$/.test(exposure)) return "OPEN";
-    if (/^73\s*%\s*SHADE$/.test(exposure)) return "SHADE_73";
-    if (/^(?:SHADE|SHADE HOUSE)$/.test(exposure)) return "SHADE";
-    if (/^(?:OWS|POLY|OWS\s*\/\s*POLY|OVERWINTERING)$/.test(exposure)) return "OWS";
-    return null;
-  }
-  var normalizeWaterBand = (value) => /^(?:VH|H|MH|M|ML|L|VL)$/.test(text2(value)) ? text2(value) : null;
-  function hydroCompatible(plant, site) {
-    const band = normalizeWaterBand(plant.cropWaterUse ?? plant.waterUse ?? plant.siteWaterUse);
-    const useMl = measured(plant.cropWaterMlPerDay ?? plant.waterMlPerDay ?? plant.siteWaterMlPerDay);
-    const restriction = text2(plant.cropExposure ?? plant.exposure);
-    const exposure = normalizeExposure(/^(?:|SUN[_/ ](?:OR )?SHADE)$/.test(restriction) ? plant.siteExposure : restriction);
-    const waterType = text2(plant.cropWaterType ?? plant.waterType ?? plant.siteWaterType);
-    const measures = band ? band === normalizeWaterBand(site.siteWaterUse ?? site.waterUse) : useMl > 0 && measured(site.siteWaterMlPerDay ?? site.waterMlPerDay) === useMl;
-    return measures && Boolean(exposure && exposure === normalizeExposure(site.siteExposure ?? site.exposure)) && (!waterType || waterType === text2(site.siteWaterType ?? site.waterType));
-  }
-  function requiredBeds(row) {
-    const quantity2 = measured(row.quantity);
-    const cpb = measured(row.cpb);
-    return quantity2 > 0 && cpb > 0 ? quantity2 / cpb : null;
-  }
-  function eligibleBlock(row, block) {
-    const type = row.plantingType ?? classifyPlantingType(row.source, row.contsize);
-    const sameType = plantingTypes.includes(type) && block.sourceCounts?.[type] > 0 && plantingTypes.every((other) => other === type || Number(block.sourceCounts[other] ?? 0) === 0);
-    return normalizeBlock(block.block) && sameType && !block.reserved && hydroCompatible(row, block) && key(row.farmCode) === key(block.farmCode);
-  }
-  var includesKey = (values, value) => Array.isArray(values) && text2(value) && values.some((entry) => text2(entry) === text2(value));
-  function affinity(row, block) {
-    return [
-      normalizeBlock(row.historicalBlockFallback) === normalizeBlock(block.block) ? Number(row.historicalBlockYear) === 2026 ? 2 : 1 : 0,
-      Number(includesKey(block.varieties, row.varietyCode)),
-      Number(includesKey(block.plantGroups, row.plantGroupCode)),
-      Number(includesKey(block.containerSizes, row.contsize))
-    ];
-  }
-  function compareBlocks(a, b) {
-    return b.affinity[0] - a.affinity[0] || b.affinity[1] - a.affinity[1] || b.affinity[2] - a.affinity[2] || b.affinity[3] - a.affinity[3] || b.bedsAvailable - a.bedsAvailable || a.block.block.localeCompare(b.block.block);
-  }
-  function recommendPlantingBlocks(row, blocks, inventory) {
-    const beds = requiredBeds(row);
-    if (beds === null || !["", "-", "0", "UNASSIGNED"].includes(text2(row.block))) return [];
-    return blocks.filter((block) => eligibleBlock(row, block)).map((block) => {
-      const clearance = planBlockClearance(block, blocks, inventory);
-      const bedsAvailable = clearance.ok ? clearance.bedsAvailable : measured(block.openBeds);
-      return { block, beds, bedsAvailable, clearance, affinity: affinity(row, block) };
-    }).filter((result) => result.bedsAvailable !== null && result.bedsAvailable + EPSILON >= beds).sort(compareBlocks);
-  }
-  var activeCrop = (row) => Boolean(text2(row.itemcode) && text2(row.locationcode) && text2(row.saleYear) && measured(row.ptronhand) > 0);
-  function groupSourceLots(rows) {
-    const groups = /* @__PURE__ */ new Map();
-    for (const row of rows) {
-      const id = key(row.itemcode, row.locationcode, row.saleYear);
-      const group = groups.get(id) ?? { ...row, units: 0, beds: 0, requirements: [] };
-      group.units += Number(row.ptronhand);
-      group.beds += Number(row.ptronhand) / Number(row.cpb);
-      group.requirements.push(row);
-      groups.set(id, group);
-    }
-    return [...groups.values()].sort((a, b) => b.units - a.units || a.locationcode.localeCompare(b.locationcode));
-  }
-  function destinationFor(group, matching, capacity) {
-    const best = matching.filter((row) => text2(row.locationcode) !== text2(group.locationcode) && group.requirements.every((requirement) => hydroCompatible(requirement, row)) && measured(row.cpb) > 0 && capacity.has(normalizeBlock(row.block)) && capacity.get(normalizeBlock(row.block)) + EPSILON >= group.units / Number(row.cpb));
-    return best.sort((a, b) => Number(b.cpb) - Number(a.cpb) || a.locationcode.localeCompare(b.locationcode))[0];
-  }
-  function destinationInventory(inventory, block, capacity) {
-    const index = /* @__PURE__ */ new Map();
-    for (const row of inventory) {
-      if (key(row.farmCode) !== key(block.farmCode) || !activeCrop(row) || row.reserved || !capacity.has(normalizeBlock(row.block))) continue;
-      const id = key(row.itemcode, row.saleYear);
-      const group = index.get(id) ?? [];
-      group.push(row);
-      index.set(id, group);
-    }
-    return index;
-  }
-  function exactSourceRows(block, inventory) {
-    const expected = measured(block.ptronhand);
-    if (expected === null) return null;
-    const rows = inventory.filter((row) => key(row.farmCode) === key(block.farmCode) && normalizeBlock(row.block) === normalizeBlock(block.block));
-    if (rows.some((row) => measured(row.ptronhand) === null)) return null;
-    const active = rows.filter((row) => measured(row.ptronhand) > 0);
-    if (active.some((row) => !activeCrop(row) || !(measured(row.cpb) > 0))) return null;
-    const quantity2 = active.reduce((total, row) => total + Number(row.ptronhand), 0);
-    return Math.abs(quantity2 - expected) <= EPSILON ? active : null;
-  }
-  function planBlockClearance(block, blocks, inventory) {
-    const target = normalizeBlock(block.block);
-    const openBeds = measured(block.openBeds);
-    const bedCapacity = measured(block.bedCapacity);
-    const source = exactSourceRows(block, inventory);
-    if (!target || openBeds === null || bedCapacity === null || !source)
-      return { ok: false, reason: "UNVERIFIED_BLOCK_OCCUPANCY" };
-    const eligible = blocks.filter((candidate) => key(candidate.farmCode) === key(block.farmCode) && !candidate.reserved && normalizeBlock(candidate.block) && normalizeBlock(candidate.block) !== target && measured(candidate.openBeds) > 0);
-    const capacity = new Map(eligible.map((candidate) => [normalizeBlock(candidate.block), Number(candidate.openBeds)]));
-    const destinations = destinationInventory(inventory, block, capacity);
-    const moves = [];
-    const blocked = [];
-    for (const group of groupSourceLots(source)) {
-      const matching = destinations.get(key(group.itemcode, group.saleYear)) ?? [];
-      const destination = destinationFor(group, matching, capacity);
-      if (!destination) {
-        blocked.push({ itemcode: group.itemcode, saleYear: group.saleYear, location: group.locationcode });
-        continue;
-      }
-      const toBlock = normalizeBlock(destination.block);
-      capacity.set(toBlock, capacity.get(toBlock) - group.units / Number(destination.cpb));
-      moves.push({
-        itemcode: group.itemcode,
-        saleYear: group.saleYear,
-        units: group.units,
-        lots: group.requirements.map((lot) => lot.lotcode ?? null),
-        fromLocation: group.locationcode,
-        toLocation: destination.locationcode,
-        sourceBeds: group.beds
-      });
-    }
-    if (blocked.length)
-      return { ok: false, reason: "WHOLE_GROUP_DESTINATION_REQUIRED", location: blocked[0].location, blocked, moves };
-    const cleared = moves.reduce((total, move) => total + move.sourceBeds, 0);
-    return { ok: true, moves, bedsAvailable: Math.min(bedCapacity, openBeds + cleared) };
-  }
-  function canFillBatchKey(row) {
-    const rate = measured(row.fertilizerRate);
-    if (!text2(row.mediaType) || !text2(row.fertilizerType) || rate === null) return null;
-    return key(row.mediaType, row.fertilizerType, rate);
-  }
-  function buildCanFillBatches(rows) {
-    const batches = /* @__PURE__ */ new Map();
-    const unresolved = [];
-    for (const row of rows) {
-      const id = canFillBatchKey(row);
-      const cans = measured(row.quantity);
-      const yards = measured(row.mediaYards);
-      const pounds = measured(row.fertilizerTotal);
-      if (!id || !(cans > 0) || !text2(row.contsize) || yards === null || pounds === null) {
-        unresolved.push(row.id);
-        continue;
-      }
-      const batch = batches.get(id) ?? {
-        mediaType: row.mediaType,
-        fertilizerType: row.fertilizerType,
-        fertilizerRate: Number(row.fertilizerRate),
-        cans: 0,
-        mediaYards: 0,
-        fertilizerTotal: 0,
-        containers: /* @__PURE__ */ new Map()
-      };
-      batch.cans += cans;
-      batch.mediaYards += yards;
-      batch.fertilizerTotal += pounds;
-      const containerKey = key(row.contsize, row.containerColor);
-      const container2 = batch.containers.get(containerKey) ?? {
-        contsize: row.contsize,
-        color: row.containerColor ?? null,
-        cans: 0,
-        lines: []
-      };
-      container2.cans += cans;
-      container2.lines.push(row.id);
-      batch.containers.set(containerKey, container2);
-      batches.set(id, batch);
-    }
-    return { batches: [...batches.values()].map((batch) => ({ ...batch, containers: [...batch.containers.values()] })), unresolved };
-  }
-  function allocateShifters(lots, demand, available) {
-    if (!(demand > 0) || lots.reduce((total, lot) => total + available.get(lot), 0) < demand) return [];
-    const sources = [];
-    for (const lot of lots) {
-      const availableUnits = available.get(lot);
-      const units = Math.min(availableUnits, demand);
-      if (units <= 0) continue;
-      available.set(lot, availableUnits - units);
-      sources.push({ ...lot, units });
-      demand -= units;
-      if (demand === 0) break;
-    }
-    return sources;
-  }
-  function plantingInputs(row, inventory, available) {
-    const type = row.plantingType ?? classifyPlantingType(row.source, row.contsize);
-    if (type === "LD") {
-      return {
-        id: row.id,
-        type,
-        liner: row.linerSpec ?? null,
-        cutting: row.cuttingSpec ?? null,
-        tag: row.tagSpec ?? null,
-        stake: row.stakeSpec ?? null,
-        ready: Boolean(row.linerSpec || row.cuttingSpec)
-      };
-    }
-    if (type === "BR") return {
-      id: row.id,
-      type,
-      bareRoot: row.bareRootSpec ?? null,
-      tag: row.tagSpec ?? null,
-      stake: row.stakeSpec ?? null,
-      ready: Boolean(row.bareRootSpec)
-    };
-    const shifters = (type === "S" || type === "SS") && text2(row.shiftFromContsize) && text2(row.shiftFromItemcode) && text2(row.shiftFromSaleYear) ? inventory.filter((lot) => available.has(lot) && !lot.reserved && /(?:^|\.)Y$/i.test(text2(lot.lotcode)) && key(lot.farmCode, lot.itemcode, lot.contsize, lot.saleYear) === key(row.farmCode, row.shiftFromItemcode, row.shiftFromContsize, row.shiftFromSaleYear)) : [];
-    const sources = allocateShifters(shifters, Number(row.quantity), available);
-    return { id: row.id, type, shifters: sources, ready: sources.length > 0 };
-  }
-  function buildPlantingExecutionPlan(rows, block, blocks, inventory) {
-    const clearance = planBlockClearance(block, blocks, inventory);
-    const canFill2 = buildCanFillBatches(rows);
-    const available = new Map(inventory.filter(activeCrop).map((lot) => [lot, Number(lot.ptronhand)]));
-    const plant = rows.map((row) => plantingInputs(row, inventory, available));
-    const beds = rows.map(requiredBeds);
-    const totalBeds = beds.every((bed) => bed !== null) ? beds.reduce((total, bed) => total + bed, 0) : null;
-    const fits = clearance.ok && totalBeds !== null && totalBeds > 0 && totalBeds <= clearance.bedsAvailable + EPSILON && rows.every((row) => eligibleBlock(row, block));
-    const detail = rows.map((row, index) => ({
-      id: row.id,
-      beds: beds[index],
-      bedsPerSection: measured(row.bedsPerSection),
-      checks: ["GROUND", "POLY", "IRRIGATION"]
-    }));
-    return {
-      ok: fits && canFill2.unresolved.length === 0 && plant.every((row) => row.ready),
-      stages: [
-        { stage: "CLEAR_BLOCK", ok: clearance.ok, source: block.block },
-        { stage: "CONSOLIDATE", ...clearance },
-        { stage: "DETAIL_BLOCK", ok: fits, totalBeds, detail },
-        { stage: "CAN_FILL", ...canFill2 },
-        { stage: "PLANT", rows: plant }
-      ]
-    };
+    upcomingTab.onclick = () => select("upcoming");
+    return { drill, panel, upcoming };
   }
 
   // src/views/prod-schedule-block-pipeline.js
@@ -2793,11 +3015,11 @@
     list(card2, moves.map((move) => move.itemcode + " \xB7 SY " + move.saleYear + " \xB7 " + move.units + " from " + move.fromLocation + " \u2192 " + move.toLocation), plan?.stages[1].ok ? "No consolidation required." : "Whole-group destination or capacity evidence is incomplete.");
     const blocked = plan?.stages[1].blocked?.length;
     if (blocked) appendProdScheduleElement(card2, "p", blocked + " source groups still need a verified destination.");
-    const history = (state.profile?.observedMoves ?? []).slice(-5);
-    if (history.length) {
+    const history2 = (state.profile?.observedMoves ?? []).slice(-5);
+    if (history2.length) {
       const details = appendProdScheduleElement(card2, "details");
       appendProdScheduleElement(details, "summary", "Recent inferred DriveAround moves");
-      list(details, history.map((move) => move.itemcode + " \xB7 SY " + move.saleYear + " \xB7 " + move.fromLocation + " \u2192 " + move.toLocation), "");
+      list(details, history2.map((move) => move.itemcode + " \xB7 SY " + move.saleYear + " \xB7 " + move.fromLocation + " \u2192 " + move.toLocation), "");
     }
   }
   function detailBlock(card2, plan) {
@@ -3076,7 +3298,7 @@
   function canWrite(state) {
     return state.context.level === "FULL_EDIT" && state.context.canWrite;
   }
-  async function command(state, args, button3, invoke, accept) {
+  async function command2(state, args, button3, invoke, accept) {
     if (state.pending || !state.context.current()) return;
     const key2 = JSON.stringify(args);
     const id = state.commands.get(key2) ?? crypto.randomUUID();
@@ -3112,7 +3334,7 @@
         profiles: state.profiles,
         editable: canWrite(state),
         openRow: state.actions.openRow,
-        action: (block, selected, button3) => command(
+        action: (block, selected, button3) => command2(
           state,
           { p_block: block, p_lines: selected.map((line) => line.demand.id) },
           button3,
@@ -3130,7 +3352,7 @@
     });
   }
   function advanceStage(state, block, panel, index, button3, repaint) {
-    return command(state, { p_block: block, p_stage: nextStages[index] }, button3, state.api.advancePlantingBlock, (receipt) => {
+    return command2(state, { p_block: block, p_stage: nextStages[index] }, button3, state.api.advancePlantingBlock, (receipt) => {
       state.profiles.set(block, { ...state.profiles.get(block), stage: receipt.stage });
       if (panel.isConnected) repaint();
     });
@@ -3179,6 +3401,17 @@
     if (state.route.assignment) return showAssignment(state);
     if (state.route.block) return showPipeline(state);
     showBlocks(state);
+    if (state.actions.recording) mountDayPlantings(state);
+  }
+  function mountDayPlantings(state) {
+    const list2 = appendProdScheduleElement(state.body, "div");
+    list2.className = "prod-upcoming-list";
+    const rows = dayLines(state);
+    hydrateFullList(list2, rows, (host, line) => {
+      const card2 = appendProdScheduleElement(host, "article");
+      appendProdScheduleElement(card2, "strong", line.name + " \xB7 " + line.row.itemcode);
+      plantingSummary(card2, line.row, state.actions.recording);
+    }, { current: () => list2.isConnected && state.context.current() });
   }
   function createState(root, context, api, actions) {
     const back = scheduleButton(root, "\u2190 Back");
@@ -3235,6 +3468,260 @@
     };
   }
 
+  // src/views/prod-schedule-upcoming-plantings.js
+  var exceptions = { placeholder: "Placeholders", undated: "Needs Target Date", unpriced: "Unpriced Source" };
+  var filters = ["Due Next 7d", "Due Next 14d", "Next 30d", "Open Partial", "Overdue", "Completed", "All"];
+  function upcomingPlantings(rows, filter, today = localPlantingDay()) {
+    const days = { "Due Next 7d": 7, "Due Next 14d": 14, "Next 30d": 30 }[filter];
+    const start = Date.parse(today + "T00:00:00Z");
+    return rows.filter((row) => {
+      if (row.retired_at || !(row.sched_planned_qty > 0)) return false;
+      if (filter === "placeholder") return !!row.source_metadata?.is_unscheduled_placeholder;
+      if (filter === "unpriced") return !(Number(row.unit_list_price) > 0);
+      if (filter === "undated") return !row.target_plant_date;
+      if (row.source_metadata?.is_unscheduled_placeholder) return false;
+      if (filter === "All") return true;
+      if (filter === "Completed") return !!row.planting_complete;
+      if (row.planting_complete) return false;
+      if (filter === "Open Partial") return row.planted_qty > 0;
+      const delta = (Date.parse(row.target_plant_date + "T00:00:00Z") - start) / 864e5;
+      return filter === "Overdue" ? delta < 0 : delta >= 0 && delta < days;
+    }).sort((a, b) => (a.target_plant_date || "9999-12-31").localeCompare(b.target_plant_date || "9999-12-31") || a.sched_line_id.localeCompare(b.sched_line_id));
+  }
+  async function saveSourceEditor(s, event) {
+    event.preventDefault();
+    if (s.save.disabled || !s.form.reportValidity()) return;
+    s.save.disabled = s.cancel.disabled = true;
+    try {
+      const fields3 = s.date ? { p_target: s.input.value } : { p_price: Number(s.input.value) };
+      await s.context.setSource(s.row, fields3);
+      if (s.context.current()) {
+        s.status.textContent = "Saved";
+        s.form.replaceChildren(s.status);
+      }
+    } catch (error) {
+      s.status.textContent = error.message;
+      s.save.disabled = s.cancel.disabled = false;
+    }
+  }
+  function attachSourceEditor(parent, row, context, kind) {
+    const date = kind === "date";
+    const label = date ? "Set Target Date" : "Set Verified Unit Price";
+    const button3 = scheduleButton(parent, label);
+    button3.onclick = (event) => {
+      event.stopPropagation();
+      button3.hidden = true;
+      const form = appendProdScheduleElement(parent, "form");
+      form.addEventListener("click", (click) => click.stopPropagation());
+      const input2 = appendProdScheduleElement(form, "input");
+      input2.type = date ? "date" : "number";
+      input2.setAttribute("aria-label", label);
+      if (!date) {
+        input2.min = "0.01";
+        input2.step = "any";
+      }
+      input2.required = true;
+      const save = scheduleButton(form, "Save");
+      save.type = "submit";
+      const cancel = scheduleButton(form, "Cancel");
+      cancel.onclick = () => {
+        form.remove();
+        button3.hidden = false;
+      };
+      const status = appendProdScheduleElement(form, "span");
+      status.setAttribute("role", "status");
+      form.onsubmit = (event2) => saveSourceEditor({ form, input: input2, save, cancel, status, date, row, context }, event2);
+      input2.focus();
+    };
+  }
+  function plantingSummary(parent, row, context) {
+    appendProdScheduleElement(parent, "span", "Target Plant Date \xB7 " + (row.target_plant_date || "Unscheduled") + (row.source_metadata?.date_precision === "month_week_window" ? " (window)" : ""));
+    plantingLabel(parent, row);
+    if (row.source_metadata?.is_unscheduled_placeholder) appendProdScheduleElement(parent, "span", "Unscheduled placeholder");
+    if (!(Number(row.unit_list_price) > 0)) appendProdScheduleElement(parent, "span", "Unpriced Source");
+    if (context.level === "FULL_EDIT" && !row.target_plant_date) attachSourceEditor(parent, row, context, "date");
+    if (context.level === "FULL_EDIT" && !(Number(row.unit_list_price) > 0)) attachSourceEditor(parent, row, context, "price");
+    const action = scheduleButton(parent, context.level === "FULL_EDIT" && !row.planting_complete ? "+ Plant" : "Planting history");
+    let recorder;
+    action.onclick = (event) => {
+      event.stopPropagation();
+      if (recorder?.isConnected) {
+        recorder.remove();
+        recorder = null;
+        return;
+      }
+      recorder = mountPlantingRecorder(parent, row, context);
+    };
+  }
+  function mountUpcomingPlantings(host, context, rows) {
+    let active = filters[0];
+    const nav = appendProdScheduleElement(host, "nav");
+    nav.setAttribute("aria-label", "Upcoming planting filters");
+    const modes = [...filters, ...Object.keys(exceptions)];
+    const controls = modes.map((label) => scheduleButton(nav, label));
+    const status = appendProdScheduleElement(host, "p");
+    const list2 = appendProdScheduleElement(host, "div");
+    list2.className = "prod-upcoming-list";
+    function paint2() {
+      if (host.hidden || !context.current()) {
+        cancelListHydration(list2);
+        return;
+      }
+      const results = upcomingPlantings(rows(), active);
+      updateFilterLabels(controls, modes, active, rows(), context);
+      status.textContent = results.length + " schedule lines at " + context.farmLabel;
+      hydrateFullList(list2, results, (parent, row) => {
+        const card2 = appendProdScheduleElement(parent, "article");
+        deferCardLayout(card2);
+        appendProdScheduleElement(card2, "strong", (row.common_name || row.source_metadata?.common_name || row.itemcode) + " \xB7 " + row.itemcode);
+        plantingSummary(card2, row, context);
+      }, { current: () => context.current() && !host.hidden });
+    }
+    controls.forEach((b, i) => {
+      b.onclick = () => {
+        active = modes[i] === active && exceptions[active] ? "All" : modes[i];
+        paint2();
+      };
+    });
+    return paint2;
+  }
+  function updateFilterLabels(controls, modes, active, rows, context) {
+    const counts = context.exceptionCounts || {};
+    const local = { placeholder: 0, undated: 0, unpriced: 0 };
+    for (const row of rows) {
+      if (row.source_metadata?.is_unscheduled_placeholder) local.placeholder++;
+      if (!row.target_plant_date) local.undated++;
+      if (!(Number(row.unit_list_price) > 0)) local.unpriced++;
+    }
+    counts[context.farm] = local;
+    controls.forEach((button3, i) => {
+      const mode = modes[i];
+      button3.setAttribute("aria-pressed", String(mode === active));
+      if (!exceptions[mode]) return;
+      const count = Object.values(counts).reduce((total, farm) => total + (farm[mode] || 0), 0);
+      button3.textContent = exceptions[mode] + " (" + count + ")";
+      button3.title = local[mode] + " at " + context.farmLabel + " of " + count + " across permitted farms";
+    });
+  }
+  function createPlantingWorkspace(state) {
+    return {
+      ...state.context,
+      send: state.api.executePlanting,
+      setSource: async (row, fields3) => {
+        const receipt = await state.api.executePlanting({ p_command: "plant_source", p_farm: row.warehouseid, p_row: row.schedule_row_id, p_line: row.sched_line_id, ...fields3 });
+        if (!state.context.current()) return;
+        Object.assign(row, plantingSourceFields(row, receipt));
+        state.upcoming?.();
+      },
+      progress: (row, qty) => paintPlantingProgress(state.host, row, qty),
+      confirm: (row, result) => Object.assign(row, plantingRollup(result))
+    };
+  }
+  function mountScheduleModes(state, syncDrillActivity2, storeScheduleRows2, queueScheduleResults2) {
+    const { drill, panel, upcoming } = mountScheduleModeTabs(state.host, (active) => {
+      state.planting.active(active === true && state.navigationActive);
+      state.upcoming?.();
+      if (state.controls) syncDrillActivity2(state);
+    });
+    state.root = drill;
+    state.plantingPanel = panel;
+    state.recording = createPlantingWorkspace(state);
+    state.upcoming = mountUpcomingPlantings(upcoming, state.recording, () => state.rows ?? []);
+    state.planting = mountPlantingOpsView(panel, state.context, state.api, {
+      recording: state.recording,
+      openRow: (parent, line) => openPipelineScheduleLine(parent, line, state.fullIndex.rows, state.openLine),
+      assigned: (receipt) => {
+        const lines = new Set(receipt.lines);
+        storeScheduleRows2(state, state.rows.map((row) => lines.has(row.sched_line_id) ? { ...row, locationcode: receipt.block } : row), false);
+        queueScheduleResults2(state);
+      }
+    });
+  }
+
+  // src/ui/table-mgmt-nursery-physics.js
+  var shiftedContainerDonors = Object.freeze([
+    "#1/S",
+    "#1DP/S",
+    "#2/S",
+    "#2DP/S",
+    "#3/S",
+    "#3DP/S",
+    "#5/S",
+    "#5DP/S",
+    "#7/S",
+    "#7DP/S",
+    "#10/S",
+    "#15/S",
+    "8/S",
+    "QT/S"
+  ]);
+  var stagingNurseryLookups = Object.freeze([
+    { key: "ph_nursery_items_cpb", title: "CPB Spacing Tiers", division: true, fields: [
+      ["itemcode", "Item Code"],
+      ["contsize", "Container"],
+      ["cpb_standard", "Standard"],
+      ["cpb_tight_c", "Tight (C)"],
+      ["cpb_wide_w", "Wide (W)"],
+      ["cpb_very_wide_vw", "Very Wide (VW)"],
+      ["cpb_very_close_vc", "Very Close (VC)"],
+      ["cpb_after_spread", "After Spread"]
+    ] },
+    { key: "gnc_00_core_shift_cull_factors", title: ".Y Shift Cull Factors", division: true, fields: [
+      ["donor_contsize", "Donor"],
+      ["target_contsize", "Target"],
+      ["plant_method", "Plant Method"],
+      ["cull_factor_pct", "Cull Factor %"]
+    ] },
+    { key: "gnc_00_core_plt_grp_dates", title: "PltDate-PltGrp", division: true, fields: [
+      ["production_year", "Production Year"],
+      ["planting_group_code", "Planting Group"],
+      ["target_plant_date", "Plant Date"],
+      ["csv_sub_code", "CSV Sub Code"]
+    ] },
+    { key: "gnc_00_core_container_calcs", title: "Container Calcs", fields: [
+      ["contsize", "Container"],
+      ["variant_no", "Variant"],
+      ["description", "Description"],
+      ["direct_ccy", "Direct CCY"],
+      ...shiftedContainerDonors.map((donor) => ["shift_ccy_by_donor." + donor, donor])
+    ] },
+    { key: "gnc_00_core_item_demand_weights", title: "DDC Demand Weights", division: true, fields: [
+      ["itemcode", "Item Code"],
+      ["monthly_5yr_avg", "Monthly 5-Year Average"],
+      ["window_shares", "Demand Window Shares"]
+    ] }
+  ]);
+
+  // src/ui/staging-master-editor.js
+  var stagingMasterIdentity = {
+    ph_customer_consignee_sales_reps: ["warehouseid", "source_key"],
+    ph_company_directory_beds: ["warehouse_id", "location_code"],
+    ph_nursery_items_cpb: ["warehouseid", "itemcode"],
+    gnc_00_core_shift_cull_factors: ["warehouseid", "donor_contsize", "target_contsize", "plant_method"],
+    gnc_00_core_plt_grp_dates: ["warehouseid", "production_year", "planting_group_code"],
+    gnc_00_core_container_calcs: ["contsize", "variant_no"],
+    gnc_00_core_item_demand_weights: ["warehouseid", "itemcode", "source_revision"]
+  };
+
+  // src/ui/staging-master-save.js
+  function stageAliasRows(state, row, alias, lineIds) {
+    const ids = lineIds ? new Set(lineIds) : null;
+    return { ...state, rows: state.rows.map((line) => {
+      const eligible = line.warehouseid === row.warehouseid && line.row_split_role === "CUSTOMER_SPLIT" && !line.retired_at && !line.planting_completed_at && !line.alias_mapped && (ids ? ids.has(line.sched_line_id) : line.customer_schedule_alias === alias);
+      return eligible ? {
+        ...line,
+        coverage_source_key: row.source_key,
+        alias_mapped: true,
+        customername: row.customername,
+        consigneename: row.consigneename
+      } : line;
+    }) };
+  }
+  function applyStagingMasterCascade(state, relation, row, alias, lineIds) {
+    const prior = alias ? stageAliasRows(state, row, alias, lineIds) : state;
+    return recomputeClientStateAfterMasterEdit(relation, [row], prior);
+  }
+
   // src/views/prod-schedule-farm-grid.js
   var initialSelection = { level: "GROUP_LIST", perspective: "to", mode: "common", search: "", seasonLot: "", group: "", size: "" };
   function openLine(state, line, row) {
@@ -3242,12 +3729,14 @@
     openProdScheduleRowEditor(line, {
       ...state.context,
       groupFor,
+      recording: state.recording,
       savePlantingType: (type, id) => persistType(state, row.raw, type, id),
       confirmed: (receipt, rows) => applyConfirmedCfChange(state, receipt, rows)
     }, row.raw, groupFor());
   }
   function storeScheduleRows(state, rows, repaint = true) {
     state.rows = rows;
+    state.upcoming?.();
     state.fullIndex = createProdScheduleDrillIndex(rows);
     state.counts = plantingTypeCounts(state.fullIndex.rows);
     if (!state.counts.get(state.type).lines && state.type === "UNRESOLVED") state.type = "ALL";
@@ -3445,21 +3934,6 @@
     queueScheduleResults(state);
     return receipt;
   }
-  function mountScheduleModes(state) {
-    const { drill, panel } = mountScheduleModeTabs(state.host, (active) => {
-      state.planting.active(active && state.navigationActive);
-      if (state.controls) syncDrillActivity(state);
-    });
-    state.root = drill;
-    state.planting = mountPlantingOpsView(panel, state.context, state.api, {
-      openRow: (parent, line) => openPipelineScheduleLine(parent, line, state.fullIndex.rows, state.openLine),
-      assigned: (receipt) => {
-        const lines = new Set(receipt.lines);
-        storeScheduleRows(state, state.rows.map((row) => lines.has(row.sched_line_id) ? { ...row, locationcode: receipt.block } : row), false);
-        queueScheduleResults(state);
-      }
-    });
-  }
   function mountProdScheduleFarmGrid(root, context) {
     if (context.level === "HIDDEN") return null;
     const state = {
@@ -3472,7 +3946,7 @@
     };
     state.openLine = (line, row) => openLine(state, line, row);
     state.paintTypes = mountPlantingTypeTabs(root, (type) => chooseType(state, type, selectScheduleLevel));
-    mountScheduleModes(state);
+    mountScheduleModes(state, syncDrillActivity, storeScheduleRows, queueScheduleResults);
     mountDrillControls(state);
     mountScheduleResults(state);
     void loadFarmSchedule(state);
@@ -3480,7 +3954,7 @@
       cascade: (receipt) => applyLookupCascade(state, receipt),
       setNavigationActive: (active) => {
         state.navigationActive = active;
-        state.planting.active(active && state.root.hidden);
+        state.planting.active(active && !state.plantingPanel.hidden);
         syncDrillActivity(state);
       },
       dispose: () => {
@@ -3848,6 +4322,7 @@
       current,
       farm: farm.id,
       farmLabel: farm.label,
+      exceptionCounts: shell.matrix.exceptionCounts,
       level: farm.levels.schedule,
       levels: farm.levels,
       resources: shell.matrix.resources.slice(1),
@@ -4165,7 +4640,7 @@
     return receipt;
   }
   function createStagingPlantHealthClient({ farm, active, send }) {
-    async function command2(commandName, fields3) {
+    async function command3(commandName, fields3) {
       if (!active()) throw new Error("The current farm has changed.");
       const result = await send({ action: "staging_plant_health", farm, command: commandName, fields: fields3 });
       if (!active()) throw new Error("The current farm has changed.");
@@ -4174,28 +4649,28 @@
     }
     return {
       async permissions() {
-        const data2 = expectFarm(await command2("permissions"), farm);
+        const data2 = expectFarm(await command3("permissions"), farm);
         if (!levels.has(data2.pest) || !levels.has(data2.scout)) throw new Error("Plant Health access could not be confirmed.");
         return data2;
       },
-      async list(mode, cursor = {}, history = false) {
-        const rows = await command2(mode === "scout" ? "scout_read" : "diagnostic_read", { ...cursor, history });
+      async list(mode, cursor = {}, history2 = false) {
+        const rows = await command3(mode === "scout" ? "scout_read" : "diagnostic_read", { ...cursor, history: history2 });
         if (!Array.isArray(rows)) throw new Error("Plant Health returned an invalid page.");
         return rows.map((row) => expectFarm(row, farm));
       },
       async saveScout(fields3) {
-        const receipt = expectFarm(await command2("scout_create", fields3), farm);
+        const receipt = expectFarm(await command3("scout_create", fields3), farm);
         const identity = ["id", "locationcode", "itemcode", "contsize", "category", "scout_notes"];
         if (identity.some((key2) => receipt[key2] !== fields3[key2])) throw new Error("The Scout receipt did not confirm this report.");
         return receipt;
       },
       async referScout(id) {
-        const receipt = expectFarm(await command2("diagnostic_create", { id }), farm);
+        const receipt = expectFarm(await command3("diagnostic_create", { id }), farm);
         if (receipt.scout_id !== id) throw new Error("The diagnostic receipt did not confirm this report.");
         return receipt;
       },
       async review(row, status, diagnosis, notes) {
-        const receipt = expectFarm(await command2("diagnostic_review", {
+        const receipt = expectFarm(await command3("diagnostic_review", {
           id: row.id,
           expected_status: row.review_status,
           review_status: status,
@@ -4339,24 +4814,24 @@
     const modes = [["scout", "Scout Reports"], ["pest", "Pest Diagnostics"]];
     for (const [mode, label] of modes) {
       if (ctx.levels[mode] === "HIDDEN") continue;
-      button2(buttons, label, () => selectMode(ctx, mode));
+      button2(buttons, label, () => selectMode2(ctx, mode));
     }
     ctx.body = element(ctx.root, "div");
-    selectMode(ctx, ctx.levels.scout !== "HIDDEN" ? "scout" : "pest");
+    selectMode2(ctx, ctx.levels.scout !== "HIDDEN" ? "scout" : "pest");
   }
-  function selectMode(ctx, mode) {
+  function selectMode2(ctx, mode) {
     ctx.body.replaceChildren();
     const surface = element(ctx.body, "section");
     element(surface, "h3", mode === "scout" ? "Scout Reports" : "Pest Diagnostics");
     const current = () => ctx.current() && surface.isConnected;
     const panel = { ...ctx, current };
     if (mode === "scout" && panel.levels.scout === "FULL_EDIT") scoutForm(panel, surface);
-    const history = mode === "scout" ? input(surface, "history", "Include expired reports", 0) : null;
-    if (history) history.type = "checkbox";
+    const history2 = mode === "scout" ? input(surface, "history", "Include expired reports", 0) : null;
+    if (history2) history2.type = "checkbox";
     panel.rows = element(surface, "ul");
     const end = element(surface, "div");
     const retry = button2(surface, "Retry records", () => void loadRecords(state));
-    const state = { panel, mode, history, end, retry, generation: 0, remaining: true };
+    const state = { panel, mode, history: history2, end, retry, generation: 0, remaining: true };
     const start = () => {
       state.generation++;
       state.remaining = true;
@@ -4364,17 +4839,17 @@
       panel.rows.replaceChildren();
       void loadRecords(state);
     };
-    history?.addEventListener("change", start);
+    history2?.addEventListener("change", start);
     start();
   }
   async function loadRecords(state) {
-    const { panel, mode, history, retry, generation } = state;
+    const { panel, mode, history: history2, retry, generation } = state;
     if (state.flight === generation || !state.remaining || !panel.current()) return;
     state.flight = generation;
     retry.hidden = true;
     const current = () => panel.current() && state.generation === generation;
     try {
-      const page = await panel.client.list(mode, state.cursor, history?.checked);
+      const page = await panel.client.list(mode, state.cursor, history2?.checked);
       if (!current()) return;
       const last = page.at(-1);
       state.remaining = page.length === 40 && last.id !== state.cursor?.before_id;
@@ -4593,19 +5068,19 @@
       return terms.every((term) => text3.includes(term));
     };
   }
-  function matchCrop(crop, group, matches, filters, now) {
-    if (filters.year && crop.sale_year !== filters.year || filters.size && crop.container_size !== filters.size) return null;
-    if (filters.category && !matches.some((row) => row.category === filters.category)) return null;
-    if (!filters.matches(crop, group)) return null;
-    const active = !filters.readOnlyHistory && matches.find((row) => Date.parse(row.expires_at) > now && (!filters.category || row.category === filters.category));
+  function matchCrop(crop, group, matches, filters2, now) {
+    if (filters2.year && crop.sale_year !== filters2.year || filters2.size && crop.container_size !== filters2.size) return null;
+    if (filters2.category && !matches.some((row) => row.category === filters2.category)) return null;
+    if (!filters2.matches(crop, group)) return null;
+    const active = !filters2.readOnlyHistory && matches.find((row) => Date.parse(row.expires_at) > now && (!filters2.category || row.category === filters2.category));
     return { ...crop, active };
   }
-  function blockGroups(groups, rows, filters) {
+  function blockGroups(groups, rows, filters2) {
     const records = inspectionIndex(rows), alphas = /* @__PURE__ */ new Map(), now = Date.now();
     for (const group of groups) {
       const crops = [...group.items.values()].map((crop) => {
         const matches = records.get(JSON.stringify([group.alpha, group.number, crop.itemcode])) || [];
-        return matchCrop(crop, group, matches, filters, now);
+        return matchCrop(crop, group, matches, filters2, now);
       }).filter(Boolean).sort((a, b) => natural2.compare(a.variety, b.variety) || natural2.compare(a.itemcode, b.itemcode));
       if (!crops.length) continue;
       if (!alphas.has(group.alpha)) alphas.set(group.alpha, []);
@@ -4657,26 +5132,26 @@
     control.setAttribute("aria-pressed", "false");
     return control;
   }
-  function filterBar(filters, change, toggleNotes, { issueCategories = categories, label = "Grower filters" } = {}) {
+  function filterBar(filters2, change, toggleNotes, { issueCategories = categories, label = "Grower filters" } = {}) {
     const bar = el("div", null, { class: "drive-toolbar-rail grower-filter-rail", "aria-label": label });
     const category = choicePill("Category", (value) => {
-      filters.category = value;
+      filters2.category = value;
       change(false);
     });
     const year = choicePill("Sale Year (SY)", (value) => {
-      filters.year = value;
+      filters2.year = value;
       change(false);
     });
     const size = choicePill("Container Size", (value) => {
-      filters.size = value;
+      filters2.size = value;
       change(false);
     });
-    const history = togglePill("Show Everything", (enabled) => {
-      filters.history = enabled;
+    const history2 = togglePill("Show Everything", (enabled) => {
+      filters2.history = enabled;
       change(true);
     });
     category.choices(issueCategories);
-    bar.append(category.trigger, year.trigger, size.trigger, history);
+    bar.append(category.trigger, year.trigger, size.trigger, history2);
     if (toggleNotes) bar.append(togglePill("Eval Notes", toggleNotes));
     function choices2(rows) {
       year.choices(uniqueValues(rows, "sale_year"));
@@ -4995,14 +5470,14 @@
     );
     return card2;
   }
-  function cropActions(crop, record, edit, noteAction) {
+  function cropActions(crop, record2, edit, noteAction) {
     const card2 = cropCard(crop, edit);
-    if ((!record || !edit) && !noteAction) return card2;
+    if ((!record2 || !edit) && !noteAction) return card2;
     const actions = el("div", null, { class: "grower-crop-actions" });
     actions.append(card2);
     if (noteAction) noteAction(actions, crop);
-    if (!record || !edit) return actions;
-    const modify = button("Edit inspection", (event) => edit(crop, record, event.currentTarget));
+    if (!record2 || !edit) return actions;
+    const modify = button("Edit inspection", (event) => edit(crop, record2, event.currentTarget));
     modify.setAttribute("aria-label", "Edit inspection for " + crop.variety);
     actions.append(modify);
     return actions;
@@ -5064,9 +5539,9 @@
     };
   }
   function reportsArea(service, active, edit) {
-    const history = el("details"), archive = el("div");
+    const history2 = el("details"), archive = el("div");
     let records = [];
-    const mounted2 = () => active() && history.open;
+    const mounted2 = () => active() && history2.open;
     const draw = (host, row) => {
       const change = edit ? () => edit(row, row) : null;
       const card2 = inspectionCard(row, service.totals, service, mounted2, change);
@@ -5080,9 +5555,9 @@
         archive.replaceChildren();
       }
     }
-    history.ontoggle = paint2;
-    history.append(el("summary", "Inspection reports"), archive);
-    return { history, update(found) {
+    history2.ontoggle = paint2;
+    history2.append(el("summary", "Inspection reports"), archive);
+    return { history: history2, update(found) {
       records = found;
       paint2();
     } };
@@ -5093,8 +5568,8 @@
     const browse = el("div");
     const active = () => frame.isConnected && context.active();
     let rows = [], revision = 0, groups = groupIndex(context.inventory());
-    const filters = { category: "", year: "", size: "", history: false, matches: cropSearch("") };
-    const filter = filterBar(filters, (changed) => {
+    const filters2 = { category: "", year: "", size: "", history: false, matches: cropSearch("") };
+    const filter = filterBar(filters2, (changed) => {
       if (changed) void refresh();
       else paint2();
     });
@@ -5116,7 +5591,7 @@
       enterkeyhint: "search"
     });
     search.oninput = () => {
-      filters.matches = cropSearch(search.value);
+      filters2.matches = cropSearch(search.value);
       paint2();
     };
     area.append(search, filter.bar, ...filter.menus, status, browse, reports.history);
@@ -5125,15 +5600,15 @@
     area.append(evalFeed(service, active, canWriteNote));
     const render = blockDrill(browse, service.totals, edit, noteAction);
     function paint2() {
-      render(blockGroups(groups, rows, filters));
-      reports.update(filterRows(rows, filters));
+      render(blockGroups(groups, rows, filters2));
+      reports.update(filterRows(rows, filters2));
     }
     async function refresh() {
       const epoch = ++revision;
       status.textContent = "Loading Grower blocks\u2026";
       const current = () => epoch === revision && active();
       try {
-        const [found] = await Promise.all([service.inspections(filters.history), loadInventory(context, current)]);
+        const [found] = await Promise.all([service.inspections(filters2.history), loadInventory(context, current)]);
         if (!current()) return;
         rows = found;
         groups = groupIndex(context.inventory());
