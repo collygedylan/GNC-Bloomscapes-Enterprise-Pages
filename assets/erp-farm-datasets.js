@@ -347,7 +347,7 @@ function retainFarmEntry(key) {
 async function refreshFarmSnapshot(port, farm, scope, entry, flight, { signal }) {
     const previous = entry.snapshot;
     try {
-        const snapshot = await fetchCompleteScheduleFarm(port, DIVISIONS[farm], farm, signal);
+        const snapshot = await fetchCompleteScheduleFarm(port, DIVISIONS[farm], farm, signal, undefined, true);
         if (requireFarmScope(port, farm, signal) !== scope) throw new Error('The active staging access scope changed.');
         if (entry.flight !== flight || entry.snapshot !== previous) return entry.snapshot ?? snapshot;
         entry.snapshot = snapshot;
@@ -372,7 +372,7 @@ async function readFullFarmSchedule(port, farm, options = {}) {
     const entry = retainFarmEntry(JSON.stringify([scope, farm]));
     const snapshotPort = port.snapshotRead || port;
     if (snapshotPort.scheduleStore) return readDurableSchedule({port:snapshotPort,farm,scope,signal,key:'schedule-v109:'+scope,fetchPages:(activePort, activeFarm, activeSignal, revision) =>
-        fetchCompleteScheduleFarm(activePort, DIVISIONS[activeFarm], activeFarm, activeSignal, revision)},entry,options);
+        fetchCompleteScheduleFarm(activePort, DIVISIONS[activeFarm], activeFarm, activeSignal, revision, true)},entry,options);
     if (!refresh && entry.snapshot && Date.now() < entry.freshUntil) return { ...entry.snapshot, source: 'cache' };
     if (entry.flight?.port === port && entry.flight.signal === signal && !signal?.aborted) return entry.flight.promise;
     const flight = { port, signal };

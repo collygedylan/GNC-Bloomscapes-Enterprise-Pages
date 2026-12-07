@@ -86,7 +86,7 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.113';
+        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.114';
         const APP_SHELL_BUILD = String(window.__APP_SHELL_BUILD__ || APP_SHELL_VERSION || '').trim() || APP_SHELL_VERSION;
         const APP_SHELL_BUILD_STORAGE_KEY = 'gnc_app_shell_build_v1';
         const APP_SHELL_QUERY_PARAM = 'shellv';
@@ -21890,7 +21890,7 @@ let dockViewLevel=0; let selectedDockNum=null; let selectedDockStop=null; let pe
         let avBlanksPhotoBypassRemoteLoading = false;
         let avBlanksPhotoBypassDraftUsers = null;
         let avBlanksPhotoBypassAccessCache = null;
-        const APP_VERSION = '3.1.113';
+        const APP_VERSION = '3.1.114';
         const OUTDOOR_MODE_STORAGE_KEY = 'gnc_outdoor_mode_v1';
         let outdoorModeEnabled = false;
 
@@ -48609,34 +48609,6 @@ function syncDriveReturnedSelectionToolbar() {
                     if (getCurrentVisibleViewId() === 'request-sales-impact') switchView('home', { force: true });
                 }
             };
-        }
-
-        async function renderRequestSalesImpact() {
-            if (!syncRequestSalesImpactOwnership()) return false;
-            const host = document.getElementById('request-sales-impact-content');
-            const owner = getRequestSalesImpactOwnerKey();
-            if (!host || !owner) return false;
-            if (requestSalesImpactMount && requestSalesImpactOwner === owner && requestSalesImpactModule) {
-                requestSalesImpactMount.update(createRequestSalesImpactBridge());
-                return false;
-            }
-            if (!requestSalesImpactModulePromise) {
-                requestSalesImpactModulePromise = import(new URL('./assets/request-sales-impact.js?v=' + encodeURIComponent(APP_SHELL_BUILD), document.baseURI).href)
-                    .catch((error) => { requestSalesImpactModulePromise = null; throw error; });
-            }
-            host.innerHTML = '<div class="request-impact-loading"><strong>Loading Request Sales Impact…</strong></div>';
-            try {
-                const module = await requestSalesImpactModulePromise;
-                if (!isRequestSalesImpactOwner() || owner !== getRequestSalesImpactOwnerKey() || !host.isConnected
-                    || getCurrentVisibleViewId() !== 'request-sales-impact') return false;
-                requestSalesImpactModule = module;
-                requestSalesImpactMount?.destroy();
-                requestSalesImpactMount = module.mountRequestSalesImpact(host, createRequestSalesImpactBridge());
-                requestSalesImpactOwner = owner;
-            } catch (error) {
-                if (host.isConnected) host.innerHTML = `<div class="request-impact-loading"><strong>Request Sales Impact could not load.</strong><span>${escapeHtml(error?.message || 'Retry from the menu.')}</span></div>`;
-            }
-            return false;
         }
 
         function openRequestSalesImpact() {

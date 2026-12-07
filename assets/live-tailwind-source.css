@@ -3,6 +3,8 @@
 /* Follow the in-app preference, including the prepaint value, instead of OS media. */
 @custom-variant dark (&:where([data-ops-theme="dark"], [data-ops-theme="dark"] *, html[data-ops-prepaint-theme="dark"], html[data-ops-prepaint-theme="dark"] *));
 
+/* Model weights contain arbitrary bytes and cannot supply class names. */
+@source not "../assets/vendor/ml/models";
 @source "../index.html";
 @source "../assets/*.js";
 @source "../components/common/*.js";

@@ -50,7 +50,7 @@ html body #app-wrapper [data-superadmin-lens] > [data-lens-trigger] {
 }
 
 html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #main-scroll-area {
-  overflow: hidden !important;
+  overflow-y: auto !important;
   padding: 0 0 max(64px, var(--bottom-nav-height, 0px), var(--mobile-bottom-nav-height, 0px)) !important;
 }
 
@@ -65,7 +65,7 @@ html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper
   min-height: 0 !important;
   height: 100% !important;
   max-height: none !important;
-  overflow: hidden !important;
+  overflow: visible !important;
 }
 
 html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper #view-home:not(.hidden) {
@@ -89,7 +89,7 @@ html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper
   margin: 0 !important;
   grid-template-columns: repeat(var(--home-columns), minmax(0, 1fr)) !important;
   grid-template-rows: none !important;
-  grid-auto-rows: minmax(0, 1fr) !important;
+  grid-auto-rows: minmax(44px, 1fr) !important;
   align-content: stretch !important;
   gap: var(--home-gap) !important;
 }
@@ -101,7 +101,7 @@ html body.ops-precision-pilot.current-view-home.home-dashboard-mode #app-wrapper
   min-height: 0 !important;
   max-height: none !important;
   padding: 4px !important;
-  background: linear-gradient(150deg, #103220, #081c12) !important;
+  background: var(--surface-gradient, linear-gradient(150deg, #103220, #081c12)) !important;
   font-weight: 700;
 }
 

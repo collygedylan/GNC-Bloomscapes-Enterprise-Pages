@@ -1,3 +1,20 @@
+/**
+ * @param {Document} document Shell document with its body mounted.
+ * @param {'dark'|'light'} theme Resolved theme.
+ * @returns {void} Applies the same theme to all shell selectors before paint.
+ */
+function applyResolvedShellTheme(document, theme) {
+    const root = document.documentElement;
+    const body = document.body;
+    root.classList.toggle('dark', theme === 'dark');
+    root.classList.toggle('light', theme === 'light');
+    root.dataset.theme = theme;
+    body.dataset.theme = theme;
+    body.dataset.opsTheme = theme;
+    body.dataset.opsThemeMode = theme;
+    body.style.colorScheme = theme;
+}
+
 function applyRememberedThemeToBody() {
   let theme = 'dark';
   try {
@@ -5,14 +22,8 @@ function applyRememberedThemeToBody() {
   } catch (error) {
     if (error.name !== 'SecurityError') throw error;
   }
-  const root = document.documentElement;
-  root.classList.toggle('dark', theme === 'dark');
-  root.classList.toggle('light', theme === 'light');
-  root.dataset.theme = theme;
-  root.dataset.opsPrepaintTheme = theme;
-  document.body.dataset.opsTheme = theme;
-  document.body.dataset.opsThemeMode = theme;
-  document.body.style.colorScheme = theme;
+  applyResolvedShellTheme(document, theme);
+  document.documentElement.dataset.opsPrepaintTheme = theme;
 }
 
 applyRememberedThemeToBody();

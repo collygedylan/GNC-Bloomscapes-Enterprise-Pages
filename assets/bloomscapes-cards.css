@@ -2,8 +2,8 @@ body[data-ops-theme] {
   --bloom-card: #fff;
   --bloom-border: rgba(15,23,42,.08);
   --bloom-shadow: 0 4px 14px rgba(15, 46, 34, .06);
-  --bloom-ink: #17201d;
-  --bloom-secondary: #475569;
+  --bloom-ink: #071d12;
+  --bloom-secondary: #2d4f3e;
   --bloom-pill: #F8FAFC;
   --bloom-pill-ink: #334155;
   font-family: Inter, system-ui, sans-serif;
@@ -16,7 +16,7 @@ html body[data-ops-theme="light"] {
   --bloom-ink: #071d12;
   --bg-surface: #fff;
   --text-main: #071d12;
-  --text-muted: #475569;
+  --text-muted: var(--bloom-secondary);
   --border-subtle: var(--bloom-border);
   --surface-gradient: linear-gradient(150deg,#fff,#f3f7f5);
 }
@@ -29,8 +29,8 @@ html body[data-ops-theme="dark"] {
   --bloom-card: #111513;
   --bloom-border: rgba(255,255,255,.075);
   --bloom-shadow: 0 6px 20px -4px rgba(0, 0, 0, .45);
-  --bloom-ink: #f1f5f3;
-  --bloom-secondary: #b5bfba;
+  --bloom-ink: #f0fdf4;
+  --bloom-secondary: #b7e4c7;
   --bloom-pill: #1D2420;
   --bloom-pill-ink: #dce5df;
 }
