@@ -16,7 +16,7 @@ function buildFieldWorkConsolidationIndex(rows, resolve = resolveCanonicalInvent
         const item = items.get(code);
         const row = resolve(input);
         const location = LocationCode.normalize(consolidationField(row,'LOCATIONCODE'));
-        const block = LocationCode.base(location);
+        const block = (normalizeDriveBedBlock(consolidationField(row,'LOCATIONCODE')).slice(0,-4) || LocationCode.base(location));
         addConsolidationBrowseLocation(item,location,block);
         const year = consolidationYear(consolidationField(row,'SALEYEAR'));
         const quantity = Number(consolidationField(row,'PTRONHAND').replaceAll(',',''));
@@ -66,7 +66,7 @@ function recordConsolidationLot(item,period,row,location,block,quantity,activeYe
         return;
     }
     group.cans += quantity;
-    const canonicalBlock = /^[A-Z]+\.\d{1,2}$/.test(block) ? block.replace(/\.(\d)$/,'.0$1')+'.000' : '';
+    const canonicalBlock = normalizeDriveBedBlock(location) || normalizeDriveBedBlock(block);
     group.blocks.add(canonicalBlock);
     group.lots.push({location,block:canonicalBlock,lot,source:consolidationField(row,'SOURCE'),quantity});
 }
@@ -109,8 +109,10 @@ function addConsolidationBlockGroups(groups,item,[parent]) {
 /** @param {object[]} items Farm inventory index. @param {object} options Browse and search state. @returns {object} Available picker choices. */
 function fieldWorkConsolidationPicker(items,{mode,path,query,split}) {
     const search = query.trim().toLowerCase();
+    const searchedBlock = normalizeDriveBedBlock(search).slice(0,-4);
     const matches = items.filter(item=>{
-        if (search) return item.searchCode.includes(search) || item.searchName.includes(search);
+        if (search) return item.searchCode.includes(search) || item.searchName.includes(search)
+            || item.blocks.has(searchedBlock);
         return (!split || item.distributed) && consolidationMatchesPath(item,mode,path);
     });
     if (!search && path.length < 2 && mode !== 'card') {
@@ -136,7 +138,8 @@ function rankFieldWorkConsolidation(group,suggestions) {
     }
     for (const row of suggestions) {
         if (!group.activeYear && !group.blocks.has(row.source_locationcode)) continue;
-        const fits = row.capacity_status==='Capacity verified' && row.shade_compatible && row.water_compatible;
+        const fits = row.capacity_status==='Capacity verified'
+            && (Object.hasOwn(row,'destination_cans') || row.shade_compatible && row.water_compatible);
         const option = {row,fits,destinationCans:counts.get(row.destination_locationcode) || 0};
         (option.destinationCans ? existing : fallback).push(option);
     }
@@ -144,5 +147,6 @@ function rankFieldWorkConsolidation(group,suggestions) {
         || b.destinationCans-a.destinationCans || LocationCode.compare(a.row.destination_locationcode,b.row.destination_locationcode);
     existing.sort(rank);
     fallback.sort(rank);
-    return {existing,fallback,winner:existing.find(option=>option.fits) || fallback.find(option=>option.fits)};
+    return {existing,fallback,winner:existing.find(option=>option.fits)
+        || fallback.find(option=>option.fits && option.row.water_compatible && option.row.shade_compatible)};
 }

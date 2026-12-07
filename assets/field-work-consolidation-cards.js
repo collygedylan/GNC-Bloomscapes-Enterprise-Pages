@@ -26,8 +26,9 @@ function renderFieldWorkConsolidationLot(lot,cpb) {
 /** @param {object} group @param {object} data @returns {string} Ranked destination cards. */
 function renderFieldWorkConsolidationAdvice(group,data) {
     const {existing,fallback,winner} = rankFieldWorkConsolidation(group,data.suggestions);
+    const other = renderConsolidationSection('Other Open Blocks',fallback,winner,false);
     return '<h4>Move Options</h4>'+renderConsolidationSection('Existing Item Locations',existing,winner,true)
-        +renderConsolidationSection('Open Nursery Fallback Blocks',fallback,winner,false);
+        +(existing.includes(winner) ? '<details><summary>Show Other Open Blocks</summary>'+other+'</details>' : other);
 }
 
 function renderConsolidationSection(title,options,winner,labelOptions) {
@@ -38,7 +39,7 @@ function renderConsolidationSection(title,options,winner,labelOptions) {
 
 function renderConsolidationDestination(option,recommended,index) {
     const {row} = option;
-    const titles = ['Total Beds','Occupied Beds (All Items on Block)','Reserved Planting Beds · '+row.reservation_basis,'Open Beds','Beds Needed for Move'];
+    const titles = ['Total Beds','Drive Occupied Beds','Unplanted 2027 Scheduled Beds','Remaining Open Beds','Beds Needed for Move'];
     const values = [row.total_beds,row.occupied_beds_now,row.reserved_beds,row.open_beds_available,row.beds_needed_for_move];
     const display = values.map(formatConsolidationBeds);
     if (row.open_beds_available != null && Number(row.cpb_used)>0) {
@@ -46,10 +47,11 @@ function renderConsolidationDestination(option,recommended,index) {
     }
     const proof = titles.map((title,i)=>'<div><dt>'+title+'</dt><dd>'+display[i]+'</dd></div>').join('');
     return '<article data-consolidation-destination class="consolidation-destination">'
-        +(recommended ? '<p class="consolidation-fits">#1 Recommended · 100% Whole-Group Move</p>' : '')
+        +(recommended ? '<p class="consolidation-fits">#1 Recommended by Capacity \u00b7 Whole-Group Move</p>' : '')
         +(index ? '<small>Option '+index+'</small>' : '')
-        +'<h5>Move '+esc(row.source_locationcode)+' → '+esc(row.destination_locationcode)+'</h5>'
-        +'<p>Move '+consolidationCans.format(row.cans_to_move_in)+' cans · '+formatConsolidationBeds(row.cpb_used)+' CPB · '+esc(row.cpb_source)+'</p>'
+        +'<h5>Move '+esc(row.source_locationcode)+' ['+consolidationCans.format(row.cans_to_move_in)+'] \u2192 '
+        +esc(row.destination_locationcode)+(row.destination_cans ? ' ['+consolidationCans.format(row.destination_cans)+']' : '')+'</h5>'
+        +'<p>'+formatConsolidationBeds(row.cpb_used)+' CPB \u00b7 '+esc(row.cpb_source || 'CPB unavailable')+'</p>'
         +'<dl>'+proof+'</dl>'+renderConsolidationSafeguards(option)+'</article>';
 }
 

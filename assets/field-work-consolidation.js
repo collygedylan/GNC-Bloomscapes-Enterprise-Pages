@@ -61,49 +61,45 @@ function renderFieldWorkConsolidationEntry(frame) {
     };
 }
 
-/** @returns {string} The advisor workspace markup. */
-function renderFieldWorkConsolidationPanel() {
-    return '<div data-module-subview-rail data-consolidation-subview></div><section data-field-work-consolidation><h3>Sales-Year Consolidation / Bed Space Advisor</h3>'
-        +'<div data-consolidation-picker><div class="sticky-search"><input type="search" aria-label="Search inventory" data-consolidation-search placeholder="Search item code or common name"></div>'
-        +'<div class="consolidation-controls"><div role="group" aria-label="Location filter">'
-        +'<button type="button" data-consolidation-action="split">Split Across 2+ Locations</button>'
-        +'<button type="button" data-consolidation-action="all">All Items</button></div>'
-        +'<label>Browse by <select data-consolidation-mode><option value="common">Common Name</option><option value="block">Block / Location</option><option value="card">All Cards</option></select></label></div>'
-        +'<button type="button" data-consolidation-action="back" hidden>← Back</button><p data-consolidation-path></p><div data-consolidation-options></div></div>'
-        +'<div data-consolidation-item hidden></div><div data-consolidation-result aria-live="polite"></div></section>';
-}
-
 /** @param {HTMLElement} frame @returns {void} Initializes the advisor for the active subject. */
 function mountFieldWorkConsolidation(frame) {
     if (!canViewFieldWorkConsolidation()) return;
     const host = frame.querySelector('[data-field-work-consolidation]');
     if (!host) return;
     mountFieldWorkConsolidationSubview(frame);
-    if (typeof hydrateBloomscapesReferenceSnapshot === 'function') hydrateBloomscapesReferenceSnapshot();
-    const state = {host,mode:'common',path:[],query:'',split:true,items:[],owner:getSupabaseReadIdentityScope(),subject:activeConsolidationUser()?.username};
-    state.frame = frame;
+    const state = {host,frame,mode:'common',path:[],query:'',split:true,items:[],owner:getSupabaseReadIdentityScope(),subject:activeConsolidationUser()?.username};
     consolidationWorkspaces.set(frame,state);
     host.onclick = event => dispatchFieldWorkConsolidation(state,event);
-    host.querySelector('[data-consolidation-search]').oninput = event => {
-        state.query = event.target.value;
-        if (fieldWorkConsolidationActive(state)) paintFieldWorkConsolidationOptions(state);
-    };
+    setupFieldWorkBedInspector(state);
+    bindOperationalHeaderSearch(host,{placeholder:'Search item code, common name, or block...',
+        query:()=>state.query,input:value=>searchFieldWorkConsolidation(state,value)});
     host.querySelector('[data-consolidation-mode]').onchange = event => {
         state.mode = event.target.value;
         state.path = [];
         paintFieldWorkConsolidationPicker(state);
     };
-    paintFieldWorkConsolidationPicker(state);
     if (!isMasterFullProjectionReady()) void loadFieldWorkConsolidationInventory(state);
+    paintFieldWorkConsolidationPicker(state);
+}
+function searchFieldWorkConsolidation(state,value) {
+    if (!fieldWorkConsolidationActive(state)) return;
+    if (state.item) closeSelectedConsolidationItem(state);
+    state.query = value;
+    if (state.inspector) paintFieldWorkBedInspector(state);
+    else paintFieldWorkConsolidationPicker(state);
 }
 
 async function loadFieldWorkConsolidationInventory(state) {
+    if (state.inventoryLoading) return;
+    state.inventoryLoading = true;
     try {
-        const ready = await loadCompleteEvalReportInventory(()=>fieldWorkConsolidationActive(state));
+        const ready = await ensureDatasetLoaded('master','full',{preserveRequestedMode:true,
+            retryOnCancellation:true,retainOnGenerationChange:true});
         if (!ready && !bloomscapesWorkBrowserRows().length) state.inventoryError = true;
     } catch {
         state.inventoryError = true;
     } finally {
+        state.inventoryLoading = false;
         paintFieldWorkConsolidationPicker(state);
     }
 }
@@ -126,35 +122,6 @@ function paintFieldWorkConsolidationPicker(state) {
     paintFieldWorkConsolidationOptions(state);
 }
 
-function paintFieldWorkConsolidationOptions(state) {
-    const host = state.host;
-    const key = JSON.stringify([state.mode,state.path,state.query,state.split,state.inventoryError]);
-    if (state.painted?.items === state.items && state.painted.key === key) return;
-    state.painted = {items:state.items,key};
-    const {options,groups} = fieldWorkConsolidationPicker(state.items,state);
-    for (const button of host.querySelectorAll('[data-consolidation-action="split"],[data-consolidation-action="all"]')) {
-        button.setAttribute('aria-pressed',String(state.split===(button.dataset.consolidationAction==='split')));
-    }
-    host.querySelector('[data-consolidation-action="back"]').hidden = !state.path.length && !state.query.trim();
-    host.querySelector('[data-consolidation-path]').textContent = state.query.trim() ? 'Search results' : state.path.join(' → ');
-    state.choices = options;
-    const list = host.querySelector('[data-consolidation-options]');
-    if (options.length) return paintConsolidationBrowseWindow(list,state,options,groups,key);
-    window.GncCardWindow?.destroy(list);
-    list.innerHTML = state.inventoryError
-        ? '<p role="status">Inventory is temporarily unavailable.</p><button type="button" data-consolidation-action="retry">Retry inventory</button>'
-        : state.items.length ? '<p>No matching inventory.</p>' : '';
-}
-
-function paintConsolidationBrowseWindow(list,state,options,groups,key) {
-    const index = new Map(options.map((entry,i)=>[entry,i]));
-    const render = entry => renderFieldWorkConsolidationChoice(entry,index.get(entry),groups,state);
-    if (!renderInventoryCardWindow(list,options,render,{view:'production',
-        signature:getDriveListSignature(options,'consolidation',key),estimatedHeight:80,progressive:true})) {
-        list.innerHTML = options.map(render).join('');
-    }
-}
-
 function dispatchFieldWorkConsolidation(state,event) {
     const button = event.target.closest('[data-consolidation-action]');
     if (!button || !fieldWorkConsolidationActive(state)) return;
@@ -166,7 +133,14 @@ function dispatchFieldWorkConsolidation(state,event) {
     if (action==='back') return backFieldWorkConsolidation(state.frame);
     if (action==='pick') return chooseFieldWorkConsolidationItem(state,state.choices[Number(button.dataset.pick)]);
     if (action==='year') return void selectFieldWorkConsolidationYear(state,button.dataset.year);
-    state.split = action==='split' || (action!=='all' && state.split);
+    if (action==='beds') {
+        state.inspector = true;
+        paintConsolidationBrowseMode(state);
+        return void showFieldWorkBedInspector(state);
+    }
+    state.inspector = false;
+    state.painted = null;
+    state.split = action==='split';
     paintFieldWorkConsolidationPicker(state);
 }
 
@@ -215,28 +189,37 @@ async function selectFieldWorkConsolidationYear(state,year) {
 function backFieldWorkConsolidation(frame) {
     const state = consolidationWorkspaces.get(frame);
     if (!state || !fieldWorkConsolidationActive(state)) return false;
-    if (state.item) {
-        state.request?.abort();
-        state.request = null;
-        state.item = null;
-        state.group = null;
-        state.data = null;
-        state.host.querySelector('[data-consolidation-result]').replaceChildren();
-        state.host.querySelector('[data-consolidation-item]').hidden = true;
-        state.host.querySelector('[data-consolidation-picker]').hidden = false;
-    } else if (state.query.trim()) {
+    if (state.item) closeSelectedConsolidationItem(state);
+    else if (!backFieldWorkConsolidationPicker(state)) return false;
+    paintFieldWorkConsolidationPicker(state);
+    return true;
+}
+
+function backFieldWorkConsolidationPicker(state) {
+    if (state.query.trim()) {
         state.query = '';
-        state.host.querySelector('[data-consolidation-search]').value = '';
+        syncGlobalHeaderChrome({reason:'consolidation-search-clear',force:true});
+    } else if (state.inspector) {
+        state.inspector = false;
+        state.painted = null;
     } else if (state.path.length) {
         state.path.pop();
     } else return false;
-    paintFieldWorkConsolidationPicker(state);
     return true;
+}
+
+function closeSelectedConsolidationItem(state) {
+    state.request?.abort();
+    Object.assign(state,{request:null,item:null,group:null,data:null});
+    state.host.querySelector('[data-consolidation-result]').replaceChildren();
+    state.host.querySelector('[data-consolidation-item]').hidden = true;
+    state.host.querySelector('[data-consolidation-picker]').hidden = false;
 }
 
 /** @param {HTMLElement} frame @returns {void} Releases the pending read and the owned card window. */
 function unmountFieldWorkConsolidation(frame) {
     const state = consolidationWorkspaces.get(frame);
     state?.request?.abort();
+    disposeDriveBedInspector(state);
     window.GncCardWindow?.destroy(state?.host.querySelector('[data-consolidation-options]'));
 }

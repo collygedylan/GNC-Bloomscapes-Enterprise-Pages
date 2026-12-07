@@ -153,6 +153,10 @@ function renderDrive({useVerifiedSnapshot = false,keepToolbar = false} = {}) {
     const reports = window.GncCustomDriveReports?.get();
     reports?.mountMode();
     if (!useVerifiedSnapshot && ensureViewDataForRender('drive')) return;
+    if (bloomscapesFarmState.busy && !getDatasetRenderRowCount('master')) {
+        showDriveFarmLoadingCard();
+        return;
+    }
     if (reports?.render(container, crumb)) return;
     if (!canUseDriveCustomReports() && !driveReport2BrowseTab(activeDriveTab)) return setDriveTab('name',{exitReport:true});
     if (activeDriveMode === 'ok' && driveReport2BrowseTab(activeDriveTab)) {
