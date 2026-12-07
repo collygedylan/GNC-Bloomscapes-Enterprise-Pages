@@ -1,3 +1,4 @@
+/** @param {string} name RPC name. @param {object} body Command arguments. @returns {boolean} Whether replay is safe. */
 function operationalRpcIsReplaySafe(name, body = {}) {
     if (/^(get_|read_|list_)/.test(name) || name === 'gnc_pull_board') return true;
     if (name === 'gnc_dock_pipeline') return ['meta','list'].includes(body.p_action);
@@ -12,6 +13,7 @@ function assertOperationalRequestCurrent(current, signal) {
     if (!current()) throw Object.assign(new Error('RPC account changed.'), {code:'REQUEST_SCOPE_CHANGED'});
 }
 
+/** @param {number} timeoutMs Deadline in milliseconds. @param {object} options Caller lifetime and timer. @returns {object} Abort signal and cleanup. */
 function createOperationalFetchDeadline(timeoutMs, {signal, visibleTimeout, onInterrupt}) {
     const controller = new AbortController();
     let timer, nativeDeadline, cancelVisibleTimeout;
@@ -40,6 +42,7 @@ function createOperationalFetchDeadline(timeoutMs, {signal, visibleTimeout, onIn
     return {signal:controller.signal, stop};
 }
 
+/** @param {Function} read Credential reader. @param {object} options Caller lifetime and deadline. @returns {Promise<object>} Current prerequisite. */
 async function waitForOperationalPrerequisite(read, {signal, current, timeoutMs}) {
     assertOperationalRequestCurrent(current, signal);
     let timer, cancel;
@@ -76,8 +79,9 @@ async function readOperationalFailure(response, signal) {
     }
 }
 
-async function runOperationalRpcRetry(send, {safe, current, signal, wait, random = Math.random, isTransient}) {
-    const delays = [150,400,900];
+/** @param {Function} send Single attempt. @param {object} options Caller scope, backoff and retry budget. @returns {Promise<object>} Final response. */
+async function runOperationalRpcRetry(send, {safe, current, signal, wait, random = Math.random, isTransient, singleRetry = false}) {
+    const delays = singleRetry ? [150] : [150,400,900];
     for (let attempt = 0; ; attempt++) {
         assertOperationalRequestCurrent(current, signal);
         try {

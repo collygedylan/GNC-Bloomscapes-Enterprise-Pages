@@ -24,11 +24,7 @@ function applyUniversalPinnedResultsLayout(document, viewId, releaseRail) {
     releaseManagerTablePinnedLayout(view);
     if (!enabled) return false;
     view.classList.add('agdata-pinned-view');
-    const nestedScroll = viewId === 'smart-moves'
-        ? result.querySelector('.sales-intelligence-cards') : null;
-    result.classList.toggle('agdata-results-host', !!nestedScroll);
-    result.classList.toggle('agdata-results-scroll', !nestedScroll);
-    if (nestedScroll) nestedScroll.classList.add('agdata-results-scroll');
+    result.classList.add('agdata-results-scroll');
     for (let parent = result.parentElement; parent && parent !== view; parent = parent.parentElement) {
         parent.classList.add('agdata-results-bridge');
     }

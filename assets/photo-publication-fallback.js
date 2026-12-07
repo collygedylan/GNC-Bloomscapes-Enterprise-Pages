@@ -68,8 +68,9 @@ async function postAppFunctionJson(url, body, options = {}) {
     const owner = bridgeOwner ? null : getSupabaseReadIdentityScope();
     const epoch = nativeAuthRecoveryEpoch;
     try {
+        const snapshot = options.retrySnapshotOnce === true && command.action === 'staging_schedule_read' && command.farm_snapshot === true;
         const result = await retryOperationalRpc(async () => ({ok:true,value:await postAppFunctionAttempt(url,command,options)}), {
-            safe:isRecoverableOperationalRead(command), signal:options.signal,
+            safe:snapshot || isRecoverableOperationalRead(command), singleRetry:snapshot, signal:options.signal,
             current:() => epoch === nativeAuthRecoveryEpoch && (bridgeOwner
                 ? bridgeOwner === getNativeSessionBridgeRequestOwner() : owner === getSupabaseReadIdentityScope())
         });

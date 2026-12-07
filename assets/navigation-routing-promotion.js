@@ -111,3 +111,32 @@ function prepareStagingProductionRoute() {
     }
     return window.GncStagingOperations.mountStagingProduction(root,stagingProductionContext());
 }
+
+/** @returns {Promise<boolean>} Mounts the current user's sales impact report. */
+async function renderRequestSalesImpact() {
+    if (!syncRequestSalesImpactOwnership()) return false;
+    const host = document.getElementById('request-sales-impact-content');
+    const owner = getRequestSalesImpactOwnerKey();
+    if (!host || !owner) return false;
+    if (requestSalesImpactMount && requestSalesImpactOwner === owner && requestSalesImpactModule) {
+        requestSalesImpactMount.update(createRequestSalesImpactBridge());
+        return false;
+    }
+    if (!requestSalesImpactModulePromise) {
+        requestSalesImpactModulePromise = import(new URL('./assets/request-sales-impact.js?v=' + encodeURIComponent(APP_SHELL_BUILD), document.baseURI).href)
+            .catch((error) => { requestSalesImpactModulePromise = null; throw error; });
+    }
+    host.innerHTML = '<div class="request-impact-loading"><strong>Loading Request Sales Impact…</strong></div>';
+    try {
+        const module = await requestSalesImpactModulePromise;
+        if (!isRequestSalesImpactOwner() || owner !== getRequestSalesImpactOwnerKey() || !host.isConnected
+            || getCurrentVisibleViewId() !== 'request-sales-impact') return false;
+        requestSalesImpactModule = module;
+        requestSalesImpactMount?.destroy();
+        requestSalesImpactMount = module.mountRequestSalesImpact(host, createRequestSalesImpactBridge());
+        requestSalesImpactOwner = owner;
+    } catch (error) {
+        if (host.isConnected) host.innerHTML = `<div class="request-impact-loading"><strong>Request Sales Impact could not load.</strong><span>${escapeHtml(error?.message || 'Retry from the menu.')}</span></div>`;
+    }
+    return false;
+}

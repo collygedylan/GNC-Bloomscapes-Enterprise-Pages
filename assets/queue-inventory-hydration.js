@@ -100,7 +100,7 @@
             normalizedSearchText.set(row, String([pick(row, 'COMMONNAME', 'commonname'), itemCode,
                 pick(row, 'LOCATIONCODE', 'locationcode'), pick(row, 'CONTSIZE', 'contsize'),
                 pick(row, 'LOTCODE', 'lotcode'), pick(row, 'SEASON', 'season')].join(' '))
-                .toLowerCase().replace(/[.'â€™â„¢Â®]/g, '').replace(/[-\s]+/g, ' ').trim());
+                .toLowerCase().replace(/[.'’™®]/g, '').replace(/[-\s]+/g, ' ').trim());
         }
     }
 

@@ -9,13 +9,17 @@ function renderBloomscapesOrderCardLayout({name, size, identity, photo, badges, 
         <div class="app-drive-card-main">
             <div class="app-drive-card-header">
                 <div class="app-drive-card-title">${escapeHtml(title)} <span class="app-drive-card-title-size">${escapeHtml(size || '—')}</span></div>
-                <div class="app-drive-card-itemcode">${escapeHtml(identity.join(' · '))}</div>
-                ${badges}
+                <div class="app-suspend-tag-order-strip" data-compact-order-strip>${escapeHtml(strip)}</div>
+                <div class="bloomscapes-order-card-identity">
+                    <div class="app-drive-card-itemcode">${escapeHtml(identity.join(' · '))}</div>
+                    ${badges ? `<div class="bloomscapes-order-card-badges">${badges}</div>` : ''}
+                </div>
             </div>
-            <div class="app-suspend-tag-order-strip" data-compact-order-strip>${escapeHtml(strip)}</div>
-            <div class="app-drive-card-quantity-band">${metrics}</div>
             ${actions ? `<div class="bloomscapes-order-card-actions">${actions}</div>` : ''}
-            ${details}
+            <div class="app-drive-card-details">
+                <div class="app-drive-card-quantity-band">${metrics}</div>
+                ${details}
+            </div>
         </div>
     </div>`;
 }
