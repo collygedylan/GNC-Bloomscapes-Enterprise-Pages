@@ -5,40 +5,41 @@ function formatConsolidationBeds(value) {
     return value == null ? 'Unknown' : consolidationBeds.format(value);
 }
 
-/** @param {object} group @param {object} cpb @returns {string} Physical lot cards with capacity estimates. */
-function renderFieldWorkConsolidationLots(group,cpb) {
+/** @param {object} group @param {object[]} options @returns {string} Physical lot cards with capacity estimates. */
+function renderFieldWorkConsolidationLots(group,options = []) {
+    const capacityByBlock = new Map(options.map(row=>[row.source_locationcode,row]));
     return '<div class="consolidation-stock">'+group.lots.toSorted((a,b)=>LocationCode.compare(a.location,b.location))
-        .map(lot=>renderFieldWorkConsolidationLot(lot,cpb)).join('')+'</div>';
+        .map(lot=>renderFieldWorkConsolidationLot(lot,capacityByBlock.get(lot.block))).join('')+'</div>';
 }
 
 function renderFieldWorkConsolidationLot(lot,cpb) {
-    const known = Number(cpb?.cpb)>0;
+    const known = Number(cpb?.cpb_used)>0;
     const basis = known ? cpb.cpb_source : 'CPB unavailable';
-    const beds = known ? lot.quantity/Number(cpb.cpb) : null;
+    const beds = known ? lot.quantity/Number(cpb.cpb_used) : null;
     return '<article><strong>'+esc(lot.location || 'Location not recorded')+'</strong>'
         +'<span>Lot '+esc(lot.lot || 'not recorded')+' · '+esc(lot.source || 'Source not recorded')+'</span>'
         +'<span>'+consolidationCans.format(lot.quantity)+' cans on hand</span>'
-        +'<span>'+(known ? consolidationCans.format(cpb.cpb)+' CPB ' : '')+'<small>'+esc(basis)+'</small></span>'
+        +'<span>'+(known ? consolidationCans.format(cpb.cpb_used)+' CPB ' : '')+'<small>'+esc(basis)+'</small></span>'
         +'<span>'+formatConsolidationBeds(beds)+' beds occupied</span></article>';
 }
 
 /** @param {object} group @param {object} data @returns {string} Ranked destination cards. */
 function renderFieldWorkConsolidationAdvice(group,data) {
-    const {existing,fallback,winner} = rankFieldWorkConsolidation(group,data.suggestions,data.locations);
-    return renderConsolidationSection('Existing Item Locations',existing,winner,true)
+    const {existing,fallback,winner} = rankFieldWorkConsolidation(group,data.suggestions);
+    return '<h4>Move Options</h4>'+renderConsolidationSection('Existing Item Locations',existing,winner,true)
         +renderConsolidationSection('Open Nursery Fallback Blocks',fallback,winner,false);
 }
 
 function renderConsolidationSection(title,options,winner,labelOptions) {
     const cards = options.map((option,index)=>renderConsolidationDestination(option,option===winner,labelOptions ? index+1 : 0));
     return '<section class="consolidation-destinations"><h4>'+title+'</h4>'
-        +(cards.length ? cards.join('') : '<p>No measured move options returned.</p>')+'</section>';
+        +(cards.length ? cards.join('') : '<p>No move options were returned.</p>')+'</section>';
 }
 
 function renderConsolidationDestination(option,recommended,index) {
-    const {row,beds} = option;
-    const titles = ['Total Block Beds','Occupied Now (All Items)','Reserved 2027 Planting Beds','Open Beds Available','Beds Needed for Move'];
-    const values = [beds.total_beds,row.occupied_beds_now,beds.reserved_2027_beds,row.open_beds_available,row.beds_needed_for_move];
+    const {row} = option;
+    const titles = ['Total Block Beds','Occupied Now (All Items)','Reserved Planting Beds · '+row.reservation_basis,'Open Beds Available','Beds Needed for Move'];
+    const values = [row.total_beds,row.occupied_beds_now,row.reserved_beds,row.open_beds_available,row.beds_needed_for_move];
     const proof = titles.map((title,i)=>'<div><dt>'+title+'</dt><dd>'+formatConsolidationBeds(values[i])+'</dd></div>').join('');
     return '<article data-consolidation-destination class="consolidation-destination">'
         +(recommended ? '<p class="consolidation-fits">#1 Recommended · 100% Whole-Group Move</p>' : '')
@@ -48,18 +49,17 @@ function renderConsolidationDestination(option,recommended,index) {
         +'<dl>'+proof+'</dl>'+renderConsolidationSafeguards(option)+'</article>';
 }
 
-function renderConsolidationSafeguards({row,beds,fits}) {
-    const balance = row.open_beds_available == null || row.beds_needed_for_move == null ? null : row.open_beds_available-row.beds_needed_for_move;
-    const capacity = Number(beds.total_beds)===0 ? 'Bed count not configured yet — update in Table Management → Location Beds'
-        : balance===null ? 'Capacity unverified'
-        : balance<0 ? '✕ SHORT BY '+formatConsolidationBeds(-balance)+' BEDS'
-        : '✓ FITS (+'+formatConsolidationBeds(balance)+' open beds left)';
+function renderConsolidationSafeguards({row,fits}) {
+    const balance = row.open_beds_available == null || row.beds_needed_for_move == null
+        ? null : row.open_beds_available-row.beds_needed_for_move;
+    const difference = balance===null ? '' : ' · '+formatConsolidationBeds(Math.abs(balance))
+        +(balance<0 ? ' beds short' : ' beds remaining');
     const compatible = 'Shade '+(row.shade_compatible ? 'compatible' : 'not verified')+' · Water '+(row.water_compatible ? 'compatible' : 'not verified');
-    const sources = row.source_mix_warning?.split(' — ')[0]?.split(' + ') || [];
+    const sources = row.source_mix_warning?.split(' + ') || [];
     if (sources.includes('SH') && sources.includes('LD')) sources.sort((a,b)=>(a==='SH' ? -1 : 0)-(b==='SH' ? -1 : 0));
     const mix = sources.length>1
         ? '<p class="consolidation-mixed"><strong>'+esc(sources.join(' + '))+'</strong> · Merges sources on one physical location while preserving separate LOTCODEs</p>' : '';
-    return '<p class="'+(fits ? 'consolidation-fits' : 'consolidation-warning')+'">'+capacity+'</p>'
+    return '<p class="'+(fits ? 'consolidation-fits' : 'consolidation-warning')+'">'+esc(row.capacity_status)+difference+'</p>'
         +'<p><small>'+compatible+'</small></p>'+mix;
 }
 
@@ -81,7 +81,7 @@ function paintFieldWorkConsolidationYear(state) {
     const status = group.excluded ? '<p class="consolidation-info">Excluded '+consolidationCans.format(group.excluded)+' .Y shift cans staged for upcoming planting</p>' : '';
     const single = group.blocks.size===1 ? [...group.blocks][0] : '';
     const banner = single ? '<p class="consolidation-fits">✓ ALREADY CONSOLIDATED ON '+esc(single)+' — 0 MOVES NEEDED</p>' : '';
-    const lots = renderFieldWorkConsolidationLots(group,data?.cpb || getCachedFieldWorkCapacity(state.item)?.cpb);
+    const lots = renderFieldWorkConsolidationLots(group,data?.suggestions);
     const progress = error ? '<p role="alert">'+esc(error)+'</p>' : '<p>Checking live bed capacity…</p>';
     const advice = data ? (single || group.blocks.size===0 ? '' : renderFieldWorkConsolidationAdvice(group,data)) : progress;
     state.host.querySelector('[data-consolidation-result]').innerHTML = banner+status+lots+advice;

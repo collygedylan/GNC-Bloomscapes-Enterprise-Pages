@@ -103,6 +103,7 @@ const plantPhotoPageSize = 120;
 const plantPhotoReadTtl = 60_000;
 let plantPhotoState;
 
+/** @returns {object|null} Current farm and review identity. */
 function bloomscapesPhotoScanScope() {
     if (!nativeAuthSessionActive || isBloomscapesDriveTour()) return null;
     const preview = borrowedHelpPreview();
@@ -118,6 +119,7 @@ function bloomscapesPhotoScanScope() {
     return farm && owner ? {farm,owner,key:JSON.stringify([owner,farm,preview?.id || '']),preview:Boolean(preview)} : null;
 }
 
+/** @param {object} [scope] Authorized farm and account. @returns {object|null} Current scan state. */
 function currentBloomscapesPhotoScanState(scope = bloomscapesPhotoScanScope()) {
     if (!scope) return null;
     if (plantPhotoState?.key !== scope.key) {
@@ -148,7 +150,7 @@ async function readPlantPhotoScans(state,onFirstPage) {
     let received;
     do {
         if (!plantPhotoStateCurrent(state)) return null;
-        const receipt = bloomscapesData(await client.rpc('list_photo_ai_scans_v1',{
+        const receipt = bloomscapesData(await client.rpc('list_photo_ai_scans_v2',{
             p_warehouse:state.farm,p_offset:offset,p_limit:plantPhotoPageSize
         }));
         await requireBloomscapesOwner(owner);
@@ -171,6 +173,7 @@ async function readPlantPhotoScans(state,onFirstPage) {
     return state;
 }
 
+/** @param {object} state Scan state. @param {Function} [onFirstPage] Initial receipt hook. @returns {Promise<object|null>} Refreshed state. */
 function loadBloomscapesPhotoScans(state,onFirstPage) {
     if (!state || !plantPhotoStateCurrent(state)) return Promise.resolve(null);
     if (state.flight) return state.flight;
@@ -190,22 +193,31 @@ function loadBloomscapesPhotoScans(state,onFirstPage) {
     return state.flight;
 }
 
-async function reviewBloomscapesPhotoScan(state,row,disposition) {
+/** @param {object} state Current authorization scope. @param {object} row Exact photo.
+ * @param {object} command Verdict, disagreement reason and accession request. @returns {Promise<object|null>} Confirmed photo receipt. */
+async function reviewBloomscapesPhotoScan(state,row,command) {
     if (!plantPhotoStateCurrent(state) || !state.canReview || row.warehouse!==state.farm) {
         throw new Error('Photo review access changed.');
     }
     const {client,owner} = await requireBloomscapesSession();
-    const data = bloomscapesData(await client.rpc('update_photo_ai_scan_disposition_v1',{
-        p_scan_id:row.scan_id,p_disposition:disposition
+    await requireBloomscapesOwner(owner);
+    if (!plantPhotoStateCurrent(state)) return null;
+    const data = bloomscapesData(await client.rpc('review_photo_ai_scan_v2',{
+        p_scan_id:row.scan_id,p_farm:state.farm,p_verdict:command.verdict,
+        p_send_sample:command.send,p_reason:command.reason ?? null
     }));
     await requireBloomscapesOwner(owner);
     if (!plantPhotoStateCurrent(state)) return null;
-    if (data.scan_id !== row.scan_id || data.disposition !== disposition) throw new Error('Photo review receipt did not match.');
+    if (data?.scan_id!==row.scan_id || data.warehouse!==row.warehouse
+        || command.verdict && data.review_verdict!==command.verdict || command.send && !data.lab_sample_id) {
+        throw new Error('Photo review receipt did not match.');
+    }
     const updated = {...row,...data};
     reindexPlantPhotoScans(state,state.rows.map(entry=>entry.scan_id===row.scan_id ? updated : entry));
     return updated;
 }
 
+/** @param {object} state Current authorization scope. @param {object} row Photo receipt. @returns {Promise<string>} Authorized photo URL. */
 async function getBloomscapesPhotoScanImage(state,row) {
     if (!plantPhotoStateCurrent(state) || row.warehouse!==state.farm) return '';
     if (row.storage_bucket==='bloomscapes-evaluation-photos') return row.photo_url;

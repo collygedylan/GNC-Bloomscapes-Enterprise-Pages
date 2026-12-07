@@ -1,5 +1,6 @@
 const consolidationUsers = new Set(['dylan_collyge','megan_kelly']);
 
+/** @param {object|null} effectiveUser Signed or previewed user. @returns {boolean} Whether advisor access is granted. */
 function canViewFieldWorkConsolidation(effectiveUser = activeConsolidationUser()) {
     if (!consolidationUsers.has(effectiveUser?.username)) return false;
     const level = effectiveUser.field_work_consolidation;
@@ -7,7 +8,7 @@ function canViewFieldWorkConsolidation(effectiveUser = activeConsolidationUser()
 }
 
 function activeConsolidationUser() {
-    if (!nativeAuthSessionActive || !nativeAuthProfile?.id || getBloomscapesFarm() !== '10-PH') return null;
+    if (!nativeAuthSessionActive || !nativeAuthProfile?.id) return null;
     const preview = borrowedHelpPreview();
     if (preview) return {username:preview.username,field_work_consolidation:preview.area_access?.field_work_consolidation};
     if (currentUser !== nativeAuthProfile.username) return null;
@@ -16,6 +17,7 @@ function activeConsolidationUser() {
     return {username:currentUser,field_work_consolidation:matrix.view_permissions?.field_work_consolidation};
 }
 
+/** @param {string} username Directory user. @returns {boolean} Whether the user can receive this grant. */
 function canEditConsolidationUserGrant(username) {
     return consolidationUsers.has(username);
 }

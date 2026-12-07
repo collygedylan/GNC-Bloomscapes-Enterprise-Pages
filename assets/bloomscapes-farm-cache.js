@@ -1,6 +1,4 @@
 const BLOOMSCAPES_FARM_PREWARM_RECHECK_LIMIT = 15;
-
-/** @param {Error} error Read failure. @param {object} cache Owned farm cache. @param {string} farm Farm code. @param {object} flight Active read. @returns {boolean} Whether its existing bounded retry may run. */
 function canRetryBloomscapesFarmSnapshot(error,cache,farm,flight) {
     if (flight.speculative || !nativeAuthSessionActive || flight.epoch!==nativeAuthRecoveryEpoch) return false;
     if (farm!==getBloomscapesFarm() || !getBloomscapesAllowedFarms().includes(farm)) return false;
@@ -26,7 +24,6 @@ function waitForBloomscapesFarmPrewarm(flight,delay) {
         flight.resume = wake;
     });
 }
-/** @param {object} flight Owned read flight. @param {Function} assertCurrent Ownership guard. @param {Function} prewarmDelay Idle delay calculator. @returns {object} Active read and prewarm lifecycle. */
 function bloomscapesFarmFlightContext(flight,assertCurrent,prewarmDelay) {
     const prewarm = flight.speculative ? bloomscapesFarmPrewarmContext(flight,assertCurrent,prewarmDelay) : null;
     const signal = flight.controller.signal;
@@ -97,7 +94,6 @@ function assertBloomscapesFarmCache(cache,farm) {
         throw Object.assign(new Error('Farm snapshot account or permissions changed.'),{code:'FARM_SNAPSHOT_SCOPE_CHANGED'});
     }
 }
-/** @returns {object} Assignment index for the active farm and read owner. */
 function getBloomscapesAssignmentIndex() {
     const state = getManagerAssignedColumnState();
     const cached = state.bloomscapesOwners;
@@ -112,21 +108,18 @@ function getBloomscapesAssignmentIndex() {
         overrideKey:sameScope ? cached.overrideKey : null,receipt:sameScope ? cached.receipt : null};
     return index;
 }
-/** @param {object} state Assignment view state. @param {object} snapshot Complete owner rows. @param {object} index Prepared index. @returns {void} */
 function publishBloomscapesOwnerIndex(state, snapshot, index) {
     const overrides = expandBloomscapesOwnerOverrides(snapshot);
     state.bloomscapesOwners = {farm:snapshot.farm,epoch:state.dataEpoch,owner:getSupabaseReadIdentityScope(),
         index:index || buildBloomscapesAssignmentIndex(snapshot.farm,overrides,state.defaultOwnersByCode.values()),
         overrides,overrideKey:JSON.stringify([snapshot.blocks,snapshot.overrides])};
 }
-/** @param {string} farm Farm code. @returns {object|null} Prepared same-scope snapshot. */
 function getBloomscapesWarmFarm(farm) {
     const cache = getBloomscapesFarmCache();
     assertBloomscapesFarmCache(cache,farm);
     const snapshot = cache.snapshots.get(farm);
     return snapshot?.indexes?.byItemCode && snapshot.indexes.byId ? snapshot : null;
 }
-/** @param {string} farm Farm whose pending refresh must stop. @returns {void} */
 function cancelBloomscapesFarmRead(farm) {
     const {pending} = getBloomscapesFarmCache();
     const flight = pending.get(farm);
@@ -135,7 +128,6 @@ function cancelBloomscapesFarmRead(farm) {
     flight.controller.abort();
     flight.resume?.();
 }
-/** @param {string} farm Farm code. @param {boolean} refresh Revalidate loaded rows. @param {number} attempt Bounded retry count. @param {boolean} speculative Idle prewarm. @param {AbortSignal} visit Optional Docks lifecycle. @returns {Promise<object>} Prepared snapshot. */
 async function ensureBloomscapesWarmFarm(farm,refresh=false,attempt=0,speculative=false,visit=null) {
     const cache = getBloomscapesFarmCache();
     assertBloomscapesFarmCache(cache,farm);
@@ -213,7 +205,6 @@ async function loadBloomscapesWarmFarm(cache,farm,refresh,flight) {
     if (!saved) snapshot.verifiedAt = Date.now();
     return snapshot;
 }
-/** @param {object} snapshot Prepared snapshot for the active farm. @returns {void} */
 function activateBloomscapesWarmFarm(snapshot) {
     const cache = getBloomscapesFarmCache();
     assertBloomscapesFarmCache(cache,snapshot.farm);
@@ -222,12 +213,10 @@ function activateBloomscapesWarmFarm(snapshot) {
     snapshot.active = true;
     if (snapshot.farm===getBloomscapesFarm()) hydrateBloomscapesReferenceSnapshot();
 }
-/** @param {boolean} invalidateDrive Discard derived Drive cards. @returns {void} */
 function rememberBloomscapesFarmPublication(invalidateDrive=false) {
     const snapshot = getBloomscapesFarmCache().snapshots.get(getBloomscapesFarm());
     if (snapshot?.active && bloomscapesFarmState.readyFarm===snapshot.farm) captureBloomscapesFarmPublication(snapshot,invalidateDrive);
 }
-/** @param {object} snapshot Prepared farm snapshot. @returns {void} */
 function scheduleBloomscapesWarmAssignments(snapshot) {
     if (snapshot.assignedMap && snapshot.driveProjection || snapshot.ownersPending) return;
     snapshot.ownersPending = true;
@@ -242,7 +231,6 @@ function scheduleBloomscapesWarmAssignments(snapshot) {
     if (typeof requestIdleCallback==='function') requestIdleCallback(prepare,{timeout:1500});
     else setTimeout(prepare,200);
 }
-/** @param {string} farm Farm code. @param {AbortSignal} visit Optional Docks lifecycle. @param {Function} current Active selection guard. @returns {Promise<void>} */
 async function refreshBloomscapesWarmFarm(farm,visit=null,current=()=>farm===getBloomscapesFarm()) {
     const cache = getBloomscapesFarmCache();
     const previous = cache.snapshots.get(farm);
@@ -256,7 +244,6 @@ async function refreshBloomscapesWarmFarm(farm,visit=null,current=()=>farm===get
         if (current() && !isObsoleteBloomscapesPreparation(cache,error)) globalThis.reportHandledRuntimeIssue?.('farm_refresh',error.code || 'FARM_REFRESH_FAILED');
     }
 }
-/** @returns {void} Schedules the existing bounded idle prewarm for eligible farms. */
 function prewarmBloomscapesFarms() {
     const cache = getBloomscapesFarmCache();
     const governor = window.BloomscapesBatteryGovernor;
@@ -295,7 +282,6 @@ function isObsoleteBloomscapesPreparation(cache,error) {
         || ['FARM_PREPARATION_PAUSED','FARM_SNAPSHOT_REVISION_CHANGED'].includes(error.code)
         || cache.owner!==bloomscapesFarmCacheOwner();
 }
-/** @param {object} saved Persisted snapshot. @param {string} scope Verified cache namespace. @param {string} farm Farm code. @param {number} now Clock. @returns {boolean} Complete and reusable under this scope. */
 function isReusableBloomscapesFarmSnapshot(saved,scope,farm,now = Date.now()) {
     const age = now - Number(saved?.loadedAt);
     return !!saved?.lastSyncRevisionAt && saved.cacheScope === scope && saved.farm === farm
@@ -311,21 +297,9 @@ function bloomscapesFarmStorageScope(owner,project = farmSnapshotCacheProject())
 function farmSnapshotCacheProject() {
     return typeof SUPABASE_URL === 'string' ? SUPABASE_URL : '';
 }
-
-/**
- * @param {string} farm
- * @param {string} [owner]
- * @returns {string} Scoped key for the persisted farm snapshot.
- */
 function bloomscapesFarmStorageKey(farm,owner = bloomscapesFarmCacheOwner()) {
     return 'bloomscapes-farm-v3154:'+bloomscapesFarmStorageScope(owner)+':'+farm;
 }
-
-/**
- * @param {string} farm
- * @param {string} owner
- * @returns {Promise<object|null>} Reusable current or legacy farm snapshot.
- */
 async function readBloomscapesPersistedFarm(farm,owner) {
     const scope = bloomscapesFarmStorageScope(owner);
     const saved = await readFarmSnapshotCache(bloomscapesFarmStorageKey(farm,owner));
@@ -342,12 +316,6 @@ async function readBloomscapesPersistedFarm(farm,owner) {
     const legacy = await loadCacheValue('bloomscapes-farm-v3111:'+legacyScope+':'+farm);
     return isReusableBloomscapesFarmSnapshot(legacy,legacyScope,farm) ? legacy : null;
 }
-
-/**
- * @param {object} raw
- * @param {string} owner
- * @returns {void} Publishes the verified farm snapshot under its scoped key.
- */
 function persistBloomscapesReadyFarm(raw,owner) {
     const scope = bloomscapesFarmStorageScope(owner);
     if (raw.cacheScope === scope) return;
@@ -370,12 +338,10 @@ function getBloomscapesReferenceScope() {
     if (!canViewFieldWorkConsolidation()) return null;
     return {farm,key:JSON.stringify([SUPABASE_URL,profile.id,currentUser,currentRole,access.dataPermissionVersion,farm,true])};
 }
-/** @returns {object|null} The loaded reference snapshot for the active account and farm. */
 function getBloomscapesReferenceSnapshot() {
     const scope = getBloomscapesReferenceScope();
     return scope && scope.key === bloomscapesReferenceCurrent?.key ? bloomscapesReferenceCurrent : null;
 }
-/** @returns {void} Restores the scoped reference snapshot and revalidates when due. */
 function hydrateBloomscapesReferenceSnapshot() {
     const scope = getBloomscapesReferenceScope();
     if (!scope || bloomscapesReferenceFlights.has(scope.key)) return;
@@ -406,8 +372,6 @@ async function loadBloomscapesReferenceSnapshot(scope) {
         if (current() && error.name !== 'AbortError') globalThis.reportHandledRuntimeIssue?.('reference_snapshot',error.code || 'REFERENCE_READ_FAILED');
     }
 }
-
-/** @param {string} table Capacity relation modified by the authenticated editor. @returns {void} */
 function invalidateBloomscapesReferenceCapacity(table) {
     if (!bloomscapesCapacityReferenceKeys.includes(table)) return;
     bloomscapesReferenceEpoch++;
@@ -416,24 +380,4 @@ function invalidateBloomscapesReferenceCapacity(table) {
     const versions = {...snapshot.versions};
     delete versions[table];
     bloomscapesReferenceCurrent = {...snapshot,versions,checkedAt:0};
-}
-
-/** @param {object} item Capacity lookup identity. @param {AbortSignal} signal Active view. @returns {Promise<object>} Capacity rows whose revisions remain current. */
-async function getVerifiedFieldWorkCapacity(item,signal) {
-    const snapshot = getBloomscapesReferenceSnapshot();
-    if (!Object.keys(snapshot?.versions || {}).length) return {};
-    const epoch = bloomscapesReferenceEpoch;
-    const versions = await readBloomscapesReferenceVersions(bloomscapesCapacityReferenceKeys,signal);
-    if (signal.aborted || epoch!==bloomscapesReferenceEpoch || getBloomscapesReferenceSnapshot()?.key!==snapshot.key) return {};
-    const confirmed = (key,rows)=>Array.isArray(rows) && matchesBloomscapesReferenceVersion(snapshot.versions,versions,key);
-    return {
-        cpbRows:confirmed('ph_item_cpb',snapshot.cpb) ? snapshot.cpb.filter(row=>row.itemcode===item.code) : null,
-        locations:confirmed('ph_location_beds',snapshot.beds) ? snapshot.beds : null
-    };
-}
-/** @param {object} item Capacity lookup identity. @returns {object|null} Cached container and bed capacity. */
-function getCachedFieldWorkCapacity(item) {
-    const snapshot = getBloomscapesReferenceSnapshot();
-    const cpb = snapshot?.cpb?.find(row=>row.itemcode===item.code);
-    return cpb ? {cpb,locations:snapshot.beds || []} : null;
 }

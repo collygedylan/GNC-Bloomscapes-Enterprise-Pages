@@ -485,3 +485,14 @@ html body #view-pull-tags [aria-label="Pull Tag filters"] :is(select,button) {
     overflow-wrap: anywhere;
     font-size: .7rem;
 }
+
+.photo-ai-group, .photo-ai-group-dialog, .photo-ai-group-dialog .photo-ai-card {
+    background: linear-gradient(160deg,#103220,#081c12);
+    color: #f0fdf4;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.photo-ai-group-button { display: grid; gap: 4px; padding: 12px; width: 100%; min-width: 0; text-align: left; }
+.photo-ai-group-dialog { width: min(640px,94vw); max-height: 90dvh; overflow: auto; padding: 14px; }
+.photo-ai-group-dialog .photo-ai-card { margin-block: 8px; }
+.photo-ai-group-dialog textarea { display: block; width: 100%; background: #f0fdf4; color: #081c12; }

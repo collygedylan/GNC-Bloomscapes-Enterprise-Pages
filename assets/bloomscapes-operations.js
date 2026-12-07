@@ -247,6 +247,7 @@ const photoAiStatusLabels = {
     dismissed_healthy:'Dismissed as healthy',escalated:'Escalated',lab_sampled:'Lab sampled'
 };
 
+/** @param {string} tag Element tag. @param {string} text Label. @param {HTMLElement} [parent] Owner. @returns {HTMLElement} Rendered node. */
 function photoAiNode(tag,text,parent) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -254,6 +255,7 @@ function photoAiNode(tag,text,parent) {
     return node;
 }
 
+/** @param {HTMLElement} parent Owner. @param {string} label Button label. @param {Function} run Command handler. @returns {HTMLButtonElement} Rendered button. */
 function photoAiButton(parent,label,run) {
     const button = photoAiNode('button',label,parent);
     button.type = 'button';
@@ -262,6 +264,7 @@ function photoAiButton(parent,label,run) {
     return button;
 }
 
+/** @param {object} row Scan receipt. @param {string} filter Active filter. @returns {boolean} Whether this scan matches. */
 function photoAiMatchesFilter(row,filter) {
     if (filter==='lab') return Boolean(row.lab_sample_id);
     if (!row.scanned_at) return false;
@@ -271,6 +274,7 @@ function photoAiMatchesFilter(row,filter) {
     return true;
 }
 
+/** @param {object} state Current review scope. @param {object} row Scan receipt. @param {HTMLButtonElement} button Focus owner. @returns {void} */
 function showPhotoAiCardImage(state,row,button) {
     void getBloomscapesPhotoScanImage(state,row).then(url=>{
         if (!url || !button.isConnected) return;
@@ -280,6 +284,7 @@ function showPhotoAiCardImage(state,row,button) {
     });
 }
 
+/** @param {object} state Current review scope. @param {object} row Scan receipt. @returns {HTMLElement} Photo review detail. */
 function renderPhotoAiScanCard(state,row) {
     const article = photoAiNode('article');
     article.className = 'app-smart-card app-drive-compact-card app-shared-drive-layout photo-ai-card p-3 rounded-xl border';
@@ -290,7 +295,7 @@ function renderPhotoAiScanCard(state,row) {
     const thumb = photoAiButton(header,'',event=>showPhotoAiCardImage(state,row,event.currentTarget));
     thumb.className = 'photo-ai-thumb';
     thumb.setAttribute('aria-label','View plant photo');
-    renderPhotoAiScanThumbnail(thumb,row);
+    renderPhotoAiScanThumbnail(thumb,row,state);
     const details = photoAiNode('div','',header);
     photoAiNode('strong',row.common_name || row.itemcode || 'Plant photo',details);
     photoAiNode('p',[row.itemcode,row.locationcode,row.lotcode].filter(Boolean).join(' · '),details);
@@ -302,25 +307,85 @@ function renderPhotoAiScanCard(state,row) {
     return article;
 }
 
-function renderPhotoAiScanThumbnail(button,row) {
-    if (row.storage_bucket!=='bloomscapes-evaluation-photos') {
-        button.textContent = 'View photo';
-        return;
-    }
+function renderPhotoAiScanThumbnail(button,row,state) {
     const thumb = photoAiNode('img','',button);
-    thumb.src = row.photo_url;
-    thumb.alt = '';
+    thumb.alt = 'Plant photo';
     thumb.loading = 'lazy';
     thumb.decoding = 'async';
+    if (row.storage_bucket==='bloomscapes-evaluation-photos') {
+        thumb.src = row.photo_url;
+        return;
+    }
+    void getBloomscapesPhotoScanImage(state,row).then(url => {
+        if (url && thumb.isConnected) thumb.src = url;
+    }).catch(() => {
+        if (thumb.isConnected) thumb.alt = 'Photo unavailable';
+    });
 }
 
+/** @param {HTMLElement} card Photo detail. @param {object} state Review scope. @param {object} row Scan receipt. @param {Function} dispatch Review command. @returns {void} */
 function appendPhotoAiReviewActions(card,state,row,dispatch) {
-    if (!state.canReview || row.lab_sample_id || !row.scanned_at) return;
+    if (row.review_verdict) photoAiNode('p',row.review_verdict==='agree' ? 'Agreed' : 'Disagreed',card);
+    if (row.disagree_reason) photoAiNode('p',row.disagree_reason,card);
+    if (!state.canReview || !row.scanned_at) return;
     const actions = photoAiNode('div','',card);
     actions.className = 'photo-ai-actions';
-    photoAiButton(actions,'Dismiss / Healthy',()=>dispatch(row,'dismissed_healthy'));
-    photoAiButton(actions,'Escalate',()=>dispatch(row,'escalated'));
-    if (state.canSample && row.row_uid && row.itemcode && row.locationcode && row.lotcode) {
-        photoAiButton(actions,'Generate GNC-LAB-YY-XXXX Sample',()=>dispatch(row,'lab_sampled'));
+    const maySample = !row.lab_sample_id && state.canSample && row.row_uid && row.itemcode && row.locationcode && row.lotcode;
+    if (!row.review_verdict) {
+        photoAiButton(actions,'Agree',()=>dispatch('agree',false));
+        photoAiButton(actions,'Disagree',()=>mountPhotoAiDisagreeReason(card,dispatch,false));
+        if (maySample) {
+            photoAiButton(actions,'Agree & Send Lab Sample',()=>dispatch('agree',true));
+            photoAiButton(actions,'Disagree & Send Lab Sample',()=>mountPhotoAiDisagreeReason(card,dispatch,true));
+        }
     }
+    if (maySample) photoAiButton(actions,'Send Just Lab Sample',()=>dispatch(null,true));
+}
+
+function mountPhotoAiDisagreeReason(card,dispatch,send) {
+    const previous = card.querySelector('form');
+    previous?.remove();
+    const form = photoAiNode('form','',card);
+    const label = photoAiNode('label','Disagree Reason',form);
+    const reason = photoAiNode('textarea','',label);
+    reason.value = previous?.querySelector('textarea')?.value || '';
+    reason.required = true;
+    reason.maxLength = 300;
+    photoAiNode('button',send ? 'Disagree & Send Lab Sample' : 'Save disagreement',form).type='submit';
+    form.onsubmit = event => {
+        event.preventDefault();
+        if (!reason.value.trim()) return reason.focus();
+        dispatch('disagree',send,reason.value);
+    };
+    reason.focus();
+}
+
+/** @param {object[]} scans Scan receipts. @param {string} farm Active warehouse.
+ * @returns {object[]} One review group per exact inventory tuple within the warehouse. */
+function groupPhotoAiScans(scans,farm) {
+    const groups = new Map();
+    const seen = new Set();
+    for (const photo of scans) {
+        if (!photo.scan_id || photo.warehouse!==farm || seen.has(photo.scan_id)) continue;
+        seen.add(photo.scan_id);
+        const fields = [photo.itemcode,photo.locationcode,photo.lotcode];
+        const tokens = fields.map(field=>String(field || '').trim().toUpperCase());
+        const key = JSON.stringify(tokens.every(Boolean) ? [farm,...tokens] : [farm,photo.scan_id]);
+        const group = groups.get(key) || {key,title:photo.common_name || photo.itemcode || 'Plant photo',fields,photos:[]};
+        group.photos.push(photo);
+        groups.set(key,group);
+    }
+    return [...groups.values()];
+}
+
+/** @param {object} group One exact inventory group. @param {Function} open Open-photo command. @returns {HTMLElement} Group card. */
+function buildPhotoAiWorkspaceCard(group,open) {
+    const card = photoAiNode('article');
+    card.className = 'app-smart-card photo-ai-group';
+    const button = photoAiButton(card,'',open);
+    button.className = 'photo-ai-group-button';
+    photoAiNode('strong',group.title,button);
+    photoAiNode('span',group.fields.filter(Boolean).join(' · '),button);
+    photoAiNode('small',group.photos.length+' photo'+(group.photos.length===1 ? '' : 's'),button);
+    return card;
 }

@@ -229,10 +229,12 @@ function photoAiView(view) {
     return view==='qc' || view==='disease-pest';
 }
 
+/** @param {string} view Active view. @returns {boolean} Whether it owns the scan header. */
 function bloomscapesPhotoAiHeaderEnabled(view) {
     return photoAiView(view) && Boolean(bloomscapesPhotoScanScope());
 }
 
+/** @param {string} value Search text. @returns {void} */
 function setBloomscapesPhotoAiSearch(value) {
     const workspace = photoAiWorkspace;
     if (!workspace || !photoAiWorkspaceCurrent(workspace)) return;
@@ -240,6 +242,7 @@ function setBloomscapesPhotoAiSearch(value) {
     paintPhotoAiWorkspace(workspace);
 }
 
+/** @param {string} view Active view. @returns {boolean} Whether the workspace was mounted. */
 function renderBloomscapesPhotoAiWorkspace(view) {
     if (!photoAiView(view)) return false;
     const root = document.getElementById('view-'+view);
@@ -287,7 +290,7 @@ function mountPhotoAiWorkspace(root,state) {
     const list = photoAiNode('div','',host);
     list.className = 'plant-health-card-list photo-ai-list';
     const legacy = photoAiNode('div','',host);
-    return {root,host,state,select,filters,status,list,legacy,mode:'scans',filter:'all',query:'',notice:'',busy:false};
+    return {root,host,state,select,filters,status,list,legacy,mode:'scans',filter:'all',query:'',busy:new Set()};
 }
 
 function photoAiWorkspaceCurrent(workspace) {
@@ -328,21 +331,23 @@ function paintPhotoAiPills(workspace,rows) {
 }
 
 function paintPhotoAiWorkspace(workspace) {
-    const {select,mode,filters,status,list,legacy,state,query,notice} = workspace;
+    const {select,mode,filters,status,list,legacy,state,query} = workspace;
     mountModuleSubviewDropdown(select,{choices:[['scans','AI Photo Scans'],['legacy','Plant Health & Lab Review']],
         value:mode,select:next=>choosePhotoAiMode(workspace,next)});
     const scans = mode==='scans';
     for (const node of [filters,status,list]) node.hidden = !scans;
     legacy.hidden = scans;
     if (!scans) return;
-    const rows = state.rows.filter(row=>matchesBloomscapesModuleSearch(query,[
+    const rows = new Set(state.rows.filter(row=>matchesBloomscapesModuleSearch(query,[
         row.common_name,row.itemcode,row.locationcode,row.lotcode,row.genus,row.ai_summary,row.lab_sample_id
-    ]));
-    paintPhotoAiPills(workspace,rows);
-    const shown = rows.filter(row=>photoAiMatchesFilter(row,workspace.filter));
-    status.textContent = notice || state.error || photoAiListStatus(state,shown);
+    ])));
+    paintPhotoAiPills(workspace,[...rows]);
+    const shown = groupPhotoAiScans(state.rows,state.farm).filter(group=>
+        group.photos.some(photo=>rows.has(photo) && photoAiMatchesFilter(photo,workspace.filter)));
+    status.textContent = state.error || photoAiListStatus(state,shown);
+    const renderGroup = group=>buildPhotoAiWorkspaceCard(group,()=>void openPhotoAiGroup(workspace,group.key));
     mountBloomscapesScrollWindow(list,shown,{size:20,estimate:176,mount:(section,entries)=>{
-        mountChunkedList(section,entries,row=>buildPhotoAiWorkspaceCard(workspace,row));
+        mountChunkedList(section,entries,renderGroup);
     }});
 }
 
@@ -353,23 +358,43 @@ function photoAiListStatus(state,shown) {
     return pending ? pending+' photos awaiting AI review.' : 'No scans match this view.';
 }
 
-function buildPhotoAiWorkspaceCard(workspace,row) {
+async function openPhotoAiGroup(workspace,key) {
+    if (workspace.flight) await workspace.flight;
+    if (!photoAiWorkspaceCurrent(workspace) || workspace.mode!=='scans') return;
+    const group = groupPhotoAiScans(workspace.state.rows,workspace.state.farm).find(entry=>entry.key===key);
+    if (!group) return;
+    workspace.host.querySelector('dialog.photo-ai-group-dialog')?.close();
+    const dialog = photoAiNode('dialog','',workspace.host);
+    dialog.className = 'photo-ai-group-dialog';
+    dialog.setAttribute('aria-label','Review photos for '+group.title);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    photoAiButton(dialog,'Close',()=>dialog.close());
+    photoAiNode('h3',group.title,dialog);
+    for (const photo of group.photos) dialog.append(buildPhotoAiReviewDetail(workspace,photo));
+    dialog.showModal();
+}
+
+function buildPhotoAiReviewDetail(workspace,row) {
     const card = renderPhotoAiScanCard(workspace.state,row);
-    appendPhotoAiReviewActions(card,workspace.state,row,(entry,action)=>void applyPhotoAiReview(workspace,entry,action));
+    const status = photoAiNode('p','',card);
+    status.setAttribute('role','status');
+    appendPhotoAiReviewActions(card,workspace.state,row,(verdict,send,reason)=>
+        void applyPhotoAiReview(workspace,card,status,row,{verdict,send,reason}));
     return card;
 }
 
-async function applyPhotoAiReview(workspace,row,action) {
-    if (workspace.busy || !photoAiWorkspaceCurrent(workspace)) return;
-    workspace.busy = true;
-    workspace.status.textContent = 'Saving review…';
+async function applyPhotoAiReview(workspace,card,status,row,command) {
+    if (workspace.busy.has(row.scan_id) || !photoAiWorkspaceCurrent(workspace)) return;
+    workspace.busy.add(row.scan_id);
+    status.textContent = 'Saving review…';
     try {
-        const receipt = await reviewBloomscapesPhotoScan(workspace.state,row,action);
-        if (receipt) workspace.notice = receipt.lab_sample_id || photoAiStatusLabels[action];
+        const receipt = await reviewBloomscapesPhotoScan(workspace.state,row,command);
+        if (!receipt || !photoAiWorkspaceCurrent(workspace)) return;
+        if (card.isConnected) card.replaceWith(buildPhotoAiReviewDetail(workspace,receipt));
+        paintPhotoAiWorkspace(workspace);
     } catch (error) {
-        workspace.notice = error.message || 'Photo review could not be saved.';
+        status.textContent = error.message || 'Photo review could not be saved.';
     } finally {
-        workspace.busy = false;
-        if (photoAiWorkspaceCurrent(workspace)) paintPhotoAiWorkspace(workspace);
+        workspace.busy.delete(row.scan_id);
     }
 }
