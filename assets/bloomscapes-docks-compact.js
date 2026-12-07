@@ -68,6 +68,7 @@ function renderBloomscapesCompactTrip(card, trip, canEdit, workflow) {
     </section>`;
 }
 
+/** @param {object} card Dock summary. @param {boolean} canEdit Trip edit access. @param {Map} [tripIndex] Trip workflows. @returns {string} Dock summary markup. */
 function renderBloomscapesCompactDockCard(card, canEdit, tripIndex = new Map()) {
     const {summary} = card;
     const pills = [
@@ -90,19 +91,22 @@ function renderBloomscapesCompactDockCard(card, canEdit, tripIndex = new Map()) 
             ${dockCompactFact('📅 PLAN START:',card.planStartDates.join(', '))}
         </div>
         ${trips}
-        ${renderBloomscapesLoadMaximizer({kind:'dock',dock:card.dockNum})}
+        ${card.trips.length===1 ? '' : renderBloomscapesLoadMaximizer({kind:'dock',dock:card.dockNum})}
     </article>`;
 }
 
+/** @param {string} dock Dock number. @param {string} trip Trip number. @returns {string} Normalized trip identity. */
 function pullTripIdentity(dock, trip) {
     return JSON.stringify([normalizeDockViewDockKey(dock),String(trip || '')]);
 }
 
+/** @param {object} row Inventory record. @returns {string} Active driver badge markup. */
 function renderBloomscapesDockUrgency(row) {
     const match = getBloomscapesUrgentSuspendTag(row);
     return match ? `<span class="rounded bg-red-800 px-2 py-1 text-xs font-bold text-white">🚨 LIVE DRIVER · STOPNUMBER ${pullHtml(match.drop)}</span>` : '';
 }
 
+/** @param {Array} rows Suspend rows. @returns {Array} Rows ordered by active driver urgency. */
 function sortBloomscapesUrgentSuspendTags(rows) {
     if (!currentBloomscapesDockBoard()?.suspend.length) return rows;
     const rank = new Map(rows.map(row => [row,getBloomscapesUrgentSuspendTag(row)]));

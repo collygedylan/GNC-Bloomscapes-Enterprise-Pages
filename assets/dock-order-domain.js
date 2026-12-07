@@ -236,7 +236,6 @@ function liveInventoryCardValue(row, ...keys) {
     }
     return '';
 }
-
 function resolveLiveInventoryCardPhotoMatch(primary, note, canonical, number, calculateMatch) {
     const evidence = {...primary,...(note || {})};
     const noteStored = number(note,'LOC_PHOTO_MATCH','LOC_MATCH_QTY');
@@ -363,11 +362,12 @@ function formatDockViewDockLabel(dockNum = '') {
 
 /**
  * @param {Array} [items] Source dock order rows.
- * @returns {Array} Active suspend rows deduplicated by order and candidate group.
+ * @param {string} [cutoff] Minimum Chicago date for Docks. @returns {Array} Active rows deduplicated by order and candidate group.
  */
-function getActiveSuspendDockRows(items = []) {
+function getActiveSuspendDockRows(items = [], cutoff) {
     const groups = new Set(), orders = new Set();
     return dockScopedOrderSource(items).filter(row => {
+        if (cutoff && !matchesActiveDockPlanstart(row,cutoff)) return false;
         const state = String(row.suspend_candidate_state || row.SUSPEND_CANDIDATE_STATE || '').toLowerCase();
         if (state === 'option') return false;
         const cancellation = state === 'canceled' && !!(row.cancel_reason || row.CANCEL_REASON);

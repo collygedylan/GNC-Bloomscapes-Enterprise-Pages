@@ -95,7 +95,7 @@ let bloomscapesFarmState = {owner:'',farm:'10-PH',busy:false,allowed:['10-PH'],c
 let warehouseSwitchSeq = 0;
 const BLOOMSCAPES_FARM_SCOPES = ['10-PH','60-HL','20-TX','40-NC'];
 const BLOOMSCAPES_SESSION_FARM_KEY = 'gnc_bloomscapes_session_farm_v1';
-
+/** @returns {string} Farm selected by the current account. */
 function getBloomscapesFarm() {
     const owner = String(typeof currentUser === 'undefined' ? '' : currentUser);
     if (owner !== bloomscapesFarmState.owner) bloomscapesFarmState = {
@@ -103,13 +103,13 @@ function getBloomscapesFarm() {
     };
     return bloomscapesFarmState.farm;
 }
-
+/** @param {object} row Operational row. @returns {boolean} Whether the row belongs to the selected farm. */
 function bloomscapesFarmRowIsVisible(row) {
     const farm = getBloomscapesFarm();
     const rowFarm = bloomscapesRowFarm(row);
     return rowFarm === farm;
 }
-
+/** @param {string} farm Authorized farm. @returns {Promise<string|boolean>} Farm activation result. */
 function selectBloomscapesFarm(farm) {
     getBloomscapesFarm();
     const state = bloomscapesFarmState;
@@ -124,11 +124,10 @@ function selectBloomscapesFarm(farm) {
     });
     return startBloomscapesFarmSelection(state,farm,sequence);
 }
-
+/** @param {object} state Farm session. @param {number} sequence Selection token. @returns {boolean} Whether the selection is current. */
 function isBloomscapesWarehouseSwitchCurrent(state,sequence) {
     return state===bloomscapesFarmState && state.owner===String(currentUser) && state.selectionToken===sequence;
 }
-
 function startBloomscapesFarmSelection(state,farm,sequence) {
     const previous = state.readyFarm || state.farm;
     if (state.busy) cancelBloomscapesFarmRead(state.farm);
@@ -143,7 +142,6 @@ function startBloomscapesFarmSelection(state,farm,sequence) {
     state.selection = hydrateBloomscapesChosenFarm(state,farm,previous,visit,sequence);
     return state.selection;
 }
-
 async function hydrateBloomscapesChosenFarm(state,farm,previous,visit,token = state.selectionToken) {
     const selectionIsCurrent = () => isBloomscapesWarehouseSwitchCurrent(state,token);
     try {
@@ -171,7 +169,6 @@ async function hydrateBloomscapesChosenFarm(state,farm,previous,visit,token = st
         if (selectionIsCurrent()) { state.busy = false; state.selection = null; }
     }
 }
-
 function scheduleBloomscapesFarmRevalidation(state,farm,visit,sequence) {
     const current = () => isBloomscapesWarehouseSwitchCurrent(state,sequence) && state.readyFarm===farm;
     if (!visit?.aborted) scheduleBloomscapesIdleTask('farm-revalidation',()=>refreshBloomscapesWarmFarm(farm,visit,current),current);
@@ -180,27 +177,27 @@ function scheduleBloomscapesFarmRevalidation(state,farm,visit,sequence) {
         scheduleBloomscapesIdleTask('field-work-queue',ensureBloomscapesFieldQueue,current);
     }
 }
-
+/** @returns {boolean} Whether the selected farm needs its initial snapshot. */
 function bloomscapesFarmNeedsHydration() {
     return !bloomscapesFarmState.busy && bloomscapesFarmState.readyFarm!==getBloomscapesFarm();
 }
-
+/** @returns {string[]} Current account farm grants. */
 function getBloomscapesAllowedFarms() {
     getBloomscapesFarm();
     return [...bloomscapesFarmState.allowed];
 }
-
+/** @returns {boolean} Whether the signed-in account must choose a farm. */
 function bloomscapesFarmNeedsConfirmation() {
     getBloomscapesFarm();
     return bloomscapesFarmState.loaded && bloomscapesFarmState.allowed.length > 1 && !bloomscapesFarmState.confirmed;
 }
-
+/** @param {string} farm Selected farm. @returns {boolean} Whether the session accepted it. */
 function confirmBloomscapesFarmSession(farm) {
     if (farm !== getBloomscapesFarm() || !bloomscapesFarmState.allowed.includes(farm)) return false;
     bloomscapesFarmState.confirmed = true;
     return true;
 }
-
+/** @returns {Promise<object>} Current account farm permissions. */
 async function ensureBloomscapesFarmAccess() {
     getBloomscapesFarm();
     const state = bloomscapesFarmState;
@@ -210,7 +207,6 @@ async function ensureBloomscapesFarmAccess() {
     try { return await state.pending; }
     finally { state.pending = null; }
 }
-
 async function readBloomscapesFarmAccess(state) {
     const { owner } = await requireBloomscapesSession();
     const current = () => state === bloomscapesFarmState && currentUser === state.owner && nativeAuthProfile?.id === owner;
@@ -227,8 +223,6 @@ async function readBloomscapesFarmAccess(state) {
     state.loaded = true;
     return state;
 }
-
-
 function readBloomscapesSessionFarm(state) {
     try {
         const saved = JSON.parse(globalThis.sessionStorage?.getItem(BLOOMSCAPES_SESSION_FARM_KEY)
@@ -239,7 +233,6 @@ function readBloomscapesSessionFarm(state) {
         return '';
     }
 }
-
 function persistBloomscapesSessionFarm(state) {
     try {
         const saved=JSON.stringify({owner:state.owner,farm:state.farm});
@@ -249,7 +242,7 @@ function persistBloomscapesSessionFarm(state) {
         globalThis.reportHandledRuntimeIssue?.('farm_session_save','HANDLED_OPERATION_FAILURE');
     }
 }
-
+/** @returns {string} Account, session and farm read identity. */
 function getSupabaseReadIdentityScope() {
     return JSON.stringify([
         typeof SUPABASE_URL === 'string' ? SUPABASE_URL : '',
@@ -266,17 +259,16 @@ function getSupabaseReadIdentityScope() {
     ]);
 }
 
-
+/** @param {object[]} [items] Authorized SOC rows. @param {string} [cacheScopeKey] Dataset identity. @returns {object[]} Active rows in the current farm and role. */
 function getScopedDocksItems(items = socInventory, cacheScopeKey = '') {
     const { isAdmin, isRep, isQcSupervisor, isQc } = getRoleAccessState();
-    // Docks is an operational snapshot, not a date report. A missing or
-    // old PLANSTART value must never hide a currently imported dock row.
+    const cutoff = dockPlanstartCutoff();
     const scopeKey = String(firstNonEmptyValue(cacheScopeKey, items === socInventory ? getDatasetLoadSignature('soc') : '', '')).trim();
     const canUseCache = !!scopeKey;
     const cacheKey = canUseCache ? [
         resolvedViewStateEpoch,
         dockWorkflowStateEpoch,
-        scopeKey,
+        scopeKey, cutoff,
         getBloomscapesFarm(),
         currentUser,
         currentUserDisplay,
@@ -289,7 +281,7 @@ function getScopedDocksItems(items = socInventory, cacheScopeKey = '') {
         incrementInternalPerfCounter('viewStateCacheHits');
         return docksScopedItemsCache.slice();
     }
-    let nextItems = getActiveSuspendDockRows(Array.isArray(items) ? items : []).filter((row) => {
+    let nextItems = getActiveSuspendDockRows(Array.isArray(items) ? items : [],cutoff).filter((row) => {
         const dock = normalizeDockViewDockKey(firstNonEmptyValue(row && row.DOCK, row && row.dock, row && row.DOCK_NUM, row && row.dock_num, ''));
         return dock !== 'Unassigned' && bloomscapesFarmRowIsVisible(row);
     });
@@ -302,20 +294,20 @@ function getScopedDocksItems(items = socInventory, cacheScopeKey = '') {
     }
     return nextItems;
 }
-
 const bloomscapesJobBoardFilters = new Map();
+/** @param {string} [tab] Active job board tab. @returns {object} Current filters for the account and tab. */
 function getBloomscapesJobBoardFilters(tab=activeReqTab) {
     const key = getSupabaseReadIdentityScope()+':'+tab;
     if (!bloomscapesJobBoardFilters.has(key)) bloomscapesJobBoardFilters.set(key,{assigned:'all',block:'',search:''});
     return bloomscapesJobBoardFilters.get(key);
 }
-
+/** @param {string} key Filter name. @param {string} value Selected value. @returns {void} Updates the tab filter. */
 function setBloomscapesJobBoardFilter(key,value) {
     if (!['assigned','block','search','priorityStatus'].includes(key)) return;
     getBloomscapesJobBoardFilters()[key] = String(value || '');
     scheduleTrackedSearchViewRender('request','job-board-filter',String(value || ''),{force:true,debounceDelay:1,typingDelay:18});
 }
-
+/** @param {object} row Job board entry. @returns {boolean} Whether it matches the current filters. */
 function matchesBloomscapesJobBoardFilters(row) {
     const filter = getBloomscapesJobBoardFilters();
     const farm = row.farm_code || bloomscapesRowFarm(row);
@@ -333,7 +325,6 @@ function matchesBloomscapesJobBoardFilters(row) {
     const text = [row.ITEMCODE,row.itemcode,row.COMMONNAME,row.commonname,row.action_type,row.instructions,locations,row.command?.media,row.command?.fertilizer].filter(Boolean).join(' ').toLowerCase();
     return filter.search.toLowerCase().trim().split(/\s+/).every(term=>text.includes(term));
 }
-
 function bloomscapesJobPriorityStatus(row) {
     const priority = row.PRIORITY || row.priority || row.priority_code;
     const status = row.STATUS || row.status || row.workflow_status || row.REQUEST_STATUS;

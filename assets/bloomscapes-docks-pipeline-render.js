@@ -36,9 +36,38 @@ function renderDockPipelineGroup(group, index, level) {
         <strong>${pullHtml(label)}</strong>${trip} · ${group.rows} rows${progress}</button>`;
 }
 
+function dockDateGroupKey(dock,trip='',drop='') {
+    return JSON.stringify([normalizeDockViewDockKey(dock),String(trip || ''),drop ? normalizeDockViewStopKey(drop) : '']);
+}
+
+function countDockDateSource(row,counts,cutoff) {
+    const dock = row.DOCK_NUM || row.DOCK, drop = row.STOPNUMBER;
+    const keys = [dockDateGroupKey(dock),dockDateGroupKey(dock,row.TRIPNUMBER,drop),dockDateGroupKey(dock,'',drop)];
+    const age = matchesActiveDockPlanstart(row,cutoff) ? 'current' : 'stale';
+    for (const id of new Set(keys)) {
+        const count = counts.get(id);
+        if (count) count[age]++;
+    }
+}
+
+/** @param {Array} rows Staff or rep order results. @param {Array} groups Server-authorized groups. @returns {object} Active load rows and groups. */
+function filterDockPlanstartBrowse(rows,groups) {
+    const cutoff = dockPlanstartCutoff();
+    const currentRows = rows.filter(row=>matchesActiveDockPlanstart(row,cutoff)
+        && matchesActiveDockPlanstart(socInventoryById.get(String(row.unique_id)),cutoff));
+    if (!groups.length) return {rows:currentRows,groups};
+    const key = group=>dockDateGroupKey(group.dock,group.trip,group.stopnumber || group.drop);
+    const counts = new Map(groups.map(group=>[key(group),{stale:0,current:0}]));
+    for (const row of socInventory) countDockDateSource(row,counts,cutoff);
+    return {rows:currentRows,groups:groups.filter(group=>{
+        const {current,stale} = counts.get(key(group));
+        return current>0 || stale<Number(group.rows || group.line_count || 1);
+    })};
+}
+
+/** @param {HTMLElement} container Pipeline list. @param {HTMLElement} crumb Route heading. @param {object} state Verified pipeline page and render state. @returns {void} Paints the selected workflow. */
 function paintDockPipeline(container, crumb, {view, page, query, error, busy, readOnly, writing}) {
-    const rows = page?.rows || [];
-    const groups = page?.groups || [];
+    const {rows,groups} = filterDockPlanstartBrowse(page?.rows || [],page?.groups || []);
     const level = Object.hasOwn(query,'stopnumber') ? 2 : Number(Object.hasOwn(query,'dock'));
     const title = level ? 'DOCK '+(query.dock || 'Unassigned') : 'Select a Dock';
     crumb.textContent = level === 2 ? title+' › STOPNUMBER '+(query.stopnumber || 'Unassigned') : title;

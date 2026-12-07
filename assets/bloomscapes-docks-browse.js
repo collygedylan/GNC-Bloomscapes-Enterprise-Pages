@@ -103,7 +103,10 @@ async function loadSalesRepDockBrowse(container,crumb,state) {
 }
 
 function paintSalesRepDockBrowse(container,crumb,state) {
-    const {scope,rows,pending,error,hasMore} = state;
+    const {scope,pending,error,hasMore} = state;
+    const active = scope.drop ? filterDockPlanstartBrowse(state.rows,[]) :
+        filterDockPlanstartBrowse([],state.rows.map(row=>({...row,dock:row.dock || scope.dock})));
+    const rows = scope.drop ? active.rows : active.groups;
     crumb.textContent = [scope.dock ? 'Dock '+scope.dock : 'Select a Dock',
         scope.drop ? 'Drop '+scope.drop : scope.dock && 'Select a Drop',scope.drop && 'Order Rows'].filter(Boolean).join(' › ');
     const deck = document.createElement('div');
@@ -123,7 +126,7 @@ function paintSalesRepDockBrowse(container,crumb,state) {
     const hydrate = globalThis.GncStagingOperations?.hydrateCardList;
     if (hydrate) hydrate(deck, rows, render, current);
     else mountChunkedList(deck, rows, render);
-    observeContinuousListEnd(end, scope.username && hasMore && !pending && !error && rows.length
+    observeContinuousListEnd(end, scope.username && hasMore && !pending && !error && state.rows.length
         ? () => loadSalesRepDockBrowse(container, crumb, state) : null);
 }
 
