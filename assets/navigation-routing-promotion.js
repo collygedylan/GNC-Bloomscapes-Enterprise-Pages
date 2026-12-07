@@ -27,7 +27,7 @@ function openDisplayOnlyNavigation(viewId, options = {}) {
     if (previous === 'managers') cancelManagerModuleReads();
     showOnlyPrimaryView(viewId);
     const host = getViewElementById(viewId);
-    syncNavigationDisplayStatus(host, ensureViewRenderState(viewId).initialized ? '' : 'Loading module accessâ€¦');
+    syncNavigationDisplayStatus(host, ensureViewRenderState(viewId).initialized ? '' : 'Loading module access…');
     updateFooterNavState(viewId);
     syncGlobalHeaderChrome({ reason: `view-display:${viewId}`, force: true });
     repairAppShellScrollState(`view-display:${viewId}`, { resetGestureState: previous !== viewId });

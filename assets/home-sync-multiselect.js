@@ -177,6 +177,7 @@ function paintHomeSyncSelection(host) {
 
 function closeHomeSyncSelection(host, restoreFocus = false) {
     const popup = document.getElementById('erp-sync-target-popover');
+    if (!popup || !host) return;
     if (popup.hasAttribute('popover')) {
         popup.hidePopover();
         popup.removeAttribute('popover');
@@ -184,8 +185,8 @@ function closeHomeSyncSelection(host, restoreFocus = false) {
     popup.hidden = true;
     if (popup.parentElement !== host) host.append(popup);
     const trigger = host.querySelector('#erp-sync-target-multiselect');
-    trigger.setAttribute('aria-expanded','false');
-    if (restoreFocus) trigger.focus();
+    trigger?.setAttribute('aria-expanded','false');
+    if (restoreFocus) trigger?.focus();
 }
 
 function toggleHomeSyncSelection(host) {

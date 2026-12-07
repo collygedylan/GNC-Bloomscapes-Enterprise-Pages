@@ -121,7 +121,8 @@ function fieldWorkConsolidationSubjectMatches(state) {
 function paintFieldWorkConsolidationPicker(state) {
     if (!fieldWorkConsolidationActive(state)) return;
     const rows = bloomscapesWorkBrowserRows();
-    state.items = getCanonicalDriveProjection(rows,'consolidation-index',()=>buildFieldWorkConsolidationIndex(rows));
+    const year = 2000 + Number(getConfiguredCurrentSalesYearCode());
+    state.items = getCanonicalDriveProjection(rows,'consolidation-index-'+year,()=>buildFieldWorkConsolidationIndex(rows,undefined,year));
     paintFieldWorkConsolidationOptions(state);
 }
 
@@ -179,13 +180,14 @@ function chooseFieldWorkConsolidationItem(state,choice) {
     state.host.querySelector('[data-consolidation-picker]').hidden = true;
     const item = state.host.querySelector('[data-consolidation-item]');
     item.hidden = false;
-    const years = [...choice.years.values()].sort((a,b)=>b.year.localeCompare(a.year));
+    const periods = new Map([['PAST_SY','Past sales years'],['CURRENT_SY','Current sales year'],['FUTURE_SY','Future sales years']]);
+    const years = [...periods.keys()].map(period=>choice.years.get(period)).filter(Boolean);
     item.innerHTML = '<h4>'+esc(choice.name)+' · '+esc(choice.code)+'</h4><div class="consolidation-years" role="group" aria-label="Sales year">'
         +years
             .map(group=>'<button type="button" aria-pressed="false" data-consolidation-action="year" data-year="'+group.year+'">'
-                +group.year+' · '+consolidationCans.format(group.cans)+' cans</button>').join('')+'</div>'
+                +periods.get(group.year)+' · '+consolidationCans.format(group.cans)+' cans</button>').join('')+'</div>'
         +(years.length ? '' : '<p>No positive on-hand stock with a recorded sales year.</p>');
-    const planningYear = choice.years.get('2027') || years[0];
+    const planningYear = choice.years.get('PAST_SY') || years[0];
     if (planningYear) void selectFieldWorkConsolidationYear(state,planningYear.year);
 }
 
@@ -199,7 +201,7 @@ async function selectFieldWorkConsolidationYear(state,year) {
     for (const button of state.host.querySelectorAll('[data-year]')) button.setAttribute('aria-pressed',String(button.dataset.year===year));
     paintFieldWorkConsolidationYear(state);
     try {
-        const data = await readFieldWorkConsolidation(state.item,year,request.signal);
+        const data = await readFieldWorkConsolidation(state.item,state.group.activeYear,request.signal,year);
         if (state.request!==request || !fieldWorkConsolidationActive(state)) return;
         state.data = data;
     } catch (error) {

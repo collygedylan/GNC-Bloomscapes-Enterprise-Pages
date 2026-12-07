@@ -237,5 +237,7 @@ function syncManagerModuleSubview(container, {access, managerApprovalTabs, manag
         .filter(option => option.id === MANAGER_ACCESS_CONTROL_VIEW || !getManagerTableManagementKey(option.id));
     const choices = [['dashboard', 'Manager Modules'], ...options.map(option => [option.id,
         option.label || getManagerModuleMeta(option.id).label])];
-    mountModuleSubviewDropdown(host, {choices, value:activeHomeTab, select:setHomeTab});
+    if (nativeAuthSessionActive && !borrowedHelpPreview()) choices.push(['work-projects','Work Projects']);
+    mountModuleSubviewDropdown(host, {choices, value:activeHomeTab,
+        select:key=>key==='work-projects' ? openBloomWorkProjects() : setHomeTab(key)});
 }

@@ -96,7 +96,7 @@ if (!window.GncRuntimeWatchdog) {
   function fingerprint(event) { return [event.event_type, event.view_id, event.sub_module, event.error_message].join('|').toLowerCase().slice(0, 400); }
   function reportKey(event) { return `${event.username}:${event.fingerprint}:${event.app_version}`; }
   function isDurableRuntimeEvent(event) { return state.durableRuntimeErrors && RUNTIME_ERROR_TYPES.has(event.event_type); }
-  function isExpectedRuntimeCancellation(error) { return error?.name === 'AbortError' || error?.code === 'ABORT_ERR'; }
+  function isExpectedRuntimeCancellation(error) { return global.GncWatchdogLocalDiagnostics.quietWatchdogLifecycle(error,'runtime',global.navigator?.onLine); }
   function flushInitialRuntimeErrors() {
     if (!state.username || state.hadAuthenticatedSession) return;
     state.hadAuthenticatedSession = true;
