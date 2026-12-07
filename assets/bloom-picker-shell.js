@@ -1,3 +1,4 @@
+
 /** @param {string} [view] Active view. @returns {void} */
 function syncHeaderBloomPlacement(view = getCurrentVisibleViewId()) {
     const bloom = document.getElementById('footer-cart-btn');
@@ -71,10 +72,11 @@ function mountBloomPickerDrawer(bar, hasItems) {
 function resolveBloomscapesPickerActions(items) {
     const visibility = getBloomPickerActionVisibility(items);
     const profile = bloomscapesRestrictedNavigationProfile();
+    const showMarketing = typeof canOpenBloomMarketingInquiry === 'function' && canOpenBloomMarketingInquiry(items);
     if (['rep','sales_rep','csr'].includes(profile?.role)) {
-        return {showRequest:visibility.showRequest,showFlyer:visibility.showFlyer};
+        return {showRequest:visibility.showRequest,showFlyer:visibility.showFlyer,showMarketing};
     }
-    return {...visibility,showReclass:canReclassBloomSelection(items)};
+    return {...visibility,showMarketing,showReclass:canReclassBloomSelection(items)};
 }
 
 /** @param {boolean} canTakeBack Whether every selected row permits Foreman Take Back. @returns {object} Foreman action visibility. */
@@ -140,7 +142,7 @@ function updateGlobalActionBar() {
     const share = !!(visibility.showCopy || visibility.showEmail || visibility.showText);
     const anyAction = !!(share || visibility.showAssign || visibility.showEvalTask || visibility.showNcr
         || visibility.showRequest || visibility.showMove || visibility.showFlyer || visibility.showTakeBack
-        || visibility.showEndCap || visibility.showShear || visibility.showBloomOrder || visibility.showProject || visibility.showReclass);
+        || visibility.showEndCap || visibility.showShear || visibility.showBloomOrder || visibility.showProject || visibility.showReclass || visibility.showMarketing);
     const canExport = !!getHeaderExcelExportCommand(getCurrentVisibleViewId());
     if (!cartPanelOpen || (!anyAction && !canExport)) {
         bloomPickerActionsOpen = false;
@@ -192,6 +194,7 @@ function ensureBloomPickerReclassButton() {
 
 function syncBloomPickerActions(visibility, {hasItems, share, anyAction}) {
     if (visibility.showReclass) ensureBloomPickerReclassButton();
+    if (visibility.showMarketing) ensureBloomPickerMarketingButton();
     const toggle = document.getElementById('bloom-picker-actions-toggle');
     if (toggle) {
         const visible = cartPanelOpen && anyAction;
@@ -205,7 +208,7 @@ function syncBloomPickerActions(visibility, {hasItems, share, anyAction}) {
     if (icon) icon.className = 'ph-bold ' + (bloomPickerActionsOpen ? 'ph-caret-up' : 'ph-caret-down');
     const actions = {'assign':'showAssign', 'eval-task':'showEvalTask', 'ncr':'showNcr',
         'request':'showRequest', 'move':'showMove', 'flyer':'showFlyer', 'take-back':'showTakeBack',
-        'endcap':'showEndCap', 'shear':'showShear', 'bloom-order':'showBloomOrder', 'project':'showProject','reclass':'showReclass'};
+        'endcap':'showEndCap', 'shear':'showShear', 'bloom-order':'showBloomOrder', 'project':'showProject','reclass':'showReclass','marketing':'showMarketing'};
     for (const [id, key] of Object.entries(actions)) {
         document.getElementById('batch-btn-' + id)?.classList.toggle('hidden', !bloomPickerActionsOpen || !hasItems || !visibility[key]);
     }

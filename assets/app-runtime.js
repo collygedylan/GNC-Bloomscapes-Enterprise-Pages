@@ -86,7 +86,7 @@
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.110';
+        const APP_SHELL_VERSION = String(window.__APP_SHELL_VERSION__ || '').trim() || 'AgData v3.1.111';
         const APP_SHELL_BUILD = String(window.__APP_SHELL_BUILD__ || APP_SHELL_VERSION || '').trim() || APP_SHELL_VERSION;
         const APP_SHELL_BUILD_STORAGE_KEY = 'gnc_app_shell_build_v1';
         const APP_SHELL_QUERY_PARAM = 'shellv';
@@ -18991,7 +18991,7 @@ function getPhotoEntryDateMs(url = '', item = null, options = {}) {
         /* @runtime-fragment assets/eval-role-reports-view.js */
         /* @runtime-fragment assets/drive-eval-reports.js */
         /* @runtime-fragment assets/bloom-cart-persistence.js */
-        /* @runtime-fragment assets/bloom-cart-actions.js */
+        /* @runtime-fragment assets/bloom-cart-actions.js */ /* @runtime-fragment assets/bloom-marketing-inquiry-transport.js */ /* @runtime-fragment assets/bloom-marketing-inquiry.js */ /* @runtime-fragment assets/bloom-work-projects.js */ /* @runtime-fragment assets/bloom-work-project-cards.js */ /* @runtime-fragment assets/bloom-work-project-workspace.js */
         /* @runtime-fragment assets/bloom-inventory-project.js */
         /* @runtime-fragment assets/project-dispatch-queue.js */
         /* @runtime-fragment assets/app-update-state.js */
@@ -21890,7 +21890,7 @@ let dockViewLevel=0; let selectedDockNum=null; let selectedDockStop=null; let pe
         let avBlanksPhotoBypassRemoteLoading = false;
         let avBlanksPhotoBypassDraftUsers = null;
         let avBlanksPhotoBypassAccessCache = null;
-        const APP_VERSION = '3.1.110';
+        const APP_VERSION = '3.1.111';
         const OUTDOOR_MODE_STORAGE_KEY = 'gnc_outdoor_mode_v1';
         let outdoorModeEnabled = false;
 
@@ -41196,6 +41196,7 @@ function syncDriveReturnedSelectionToolbar() {
         function clearRequestModalCustomerMappingOwnerState() {
             requestMappingSecurityEpoch += 1;
             requestMappingReadGeneration += 1;
+            clearStoredRequestRepDirectory(requestMappingRpcCacheOwner);
             requestMappingRpcCache.clear();
             requestModalCustomerOptionRowsCache.clear();
             requestModalCustomerOptionsByRepCache = new Map();
@@ -41646,121 +41647,6 @@ function syncDriveReturnedSelectionToolbar() {
             return { salesrepId: Array.from(salesrepIds)[0], rows: activeRows };
         }
 
-        function loadRequestModalCustomerOptionsForRep(repName = '', force = false, isCurrent = () => true) {
-            const owner = syncRequestModalCustomerMappingOwner();
-            const securityEpoch = requestMappingSecurityEpoch;
-            const signature = getRequestModalCustomerMappingCacheSignature();
-            let salesrepId = getRequestSelectedSalesrepId(repName);
-            const requestedRepName = String(repName || '').trim();
-            const canonicalName = resolveCanonicalRequestRepName(requestedRepName) || requestedRepName;
-            if (!salesrepId && !requestedRepName) return Promise.resolve({ rows: [], revision: customerRepMapRows.mappingRevision || '0', signature, owner, stale: true });
-            const cached = salesrepId ? requestMappingRpcCache.get(salesrepId) : null;
-            if (!force && cached?.owner === owner && Array.isArray(cached.rows)
-                && (salesrepId === JD_EXECUTIVE_SALESREP_ID || hasVerifiedRequestRepCanonicalDirectory(cached, owner))) return Promise.resolve(cached);
-            const loads = loadRequestModalCustomerOptionsForRep.inflight || (loadRequestModalCustomerOptionsForRep.inflight = new Map());
-            const inflightKey = JSON.stringify([salesrepId || normalizeRepMatchToken(normalizeRepDisplayOrder(requestedRepName)), signature]);
-            if (loads.has(inflightKey)) return loads.get(inflightKey);
-            const load = (async () => {
-                let rows;
-                let resolvedByName = false;
-                let salesrepCanonicalKey = '';
-                const executiveDirectory = salesrepId === JD_EXECUTIVE_SALESREP_ID && isUniversalRequestDirectoryRep(requestedRepName);
-                const localRows = salesrepId && salesrepId !== JD_EXECUTIVE_SALESREP_ID
-                    ? (Array.isArray(customerRepMapRows) ? customerRepMapRows : []).filter(row => {
-                        const rowId = String(firstNonEmptyValue(row.SALESREPID, row.salesrepid, '') || '').trim();
-                        return isActiveRequestCustomerMapping(row)
-                            && matchSalesRepIdentity(getCustomerRepMapRepValue(row), canonicalName, rowId, salesrepId);
-                    }) : [];
-                const cachedEntry = salesrepId ? requestMappingRpcCache.get(salesrepId) : null;
-                const cachedRows = cachedEntry?.universal === true && !executiveDirectory ? [] : cachedEntry?.rows || [];
-                try {
-                    const remote = await fetchRequestUniversalCustomerOptions(requestedRepName, salesrepId);
-                    const resolvedId = String(remote.salesrepId || salesrepId || '').trim();
-                    if (remote.universal !== executiveDirectory) throw new Error('The customer directory scope did not match the selected rep.');
-                    const selectedCanonicalKey = String(remote.salesrepCanonicalKey || '').trim();
-                    if (!executiveDirectory && !selectedCanonicalKey) throw new Error('The customer directory did not identify the selected rep profile.');
-                    salesrepCanonicalKey = selectedCanonicalKey;
-                    const remoteRows = remote.rows.filter(row => {
-                        if (!isActiveRequestCustomerMapping(row)) return false;
-                        const customerName = getCustomerRepMapCustomerValue(row);
-                        const consigneeName = getCustomerRepMapConsigneeValue(row);
-                        if (isRequestNaCustomerValue(consigneeName) && !isRequestNaCustomerValue(customerName)) return false;
-                        if (executiveDirectory) return true;
-                        const rowId = String(firstNonEmptyValue(row.SALESREPID, row.salesrepid, '') || '').trim();
-                        const rowCanonicalKey = String(firstNonEmptyValue(row.SALESREP_CANONICAL_KEY, row.salesrep_canonical_key, '') || '').trim();
-                        const sameCanonicalProfile = !!rowCanonicalKey && rowCanonicalKey.toLowerCase() === selectedCanonicalKey.toLowerCase();
-                        return !!resolvedId && !!rowId && sameCanonicalProfile;
-                    }).map(row => buildRequestModalCustomerSearchOption(
-                        getCustomerRepMapCustomerValue(row), getCustomerRepMapConsigneeValue(row), row
-                    )).filter(Boolean);
-                    salesrepId = resolvedId;
-                    rows = executiveDirectory
-                        ? mergeRequestModalCustomerOptions(buildSalesRepCustomerDirectory(requestedRepName, salesrepId), remoteRows)
-                            .filter(option => !(isRequestNaCustomerValue(option.consigneeName) && !isRequestNaCustomerValue(option.customerName)))
-                        : mergeRequestModalCustomerOptions(remoteRows);
-                    if (!salesrepId || (!executiveDirectory && !rows.length)) throw new Error('No customer and consignee pairs are mapped to the selected sales rep.');
-                } catch (error) {
-                    if (isRequestModalCustomerAuthorizationFailure(error)) throw error;
-                    if (salesrepId === JD_EXECUTIVE_SALESREP_ID) rows = [];
-                    else rows = (localRows.length ? localRows : cachedRows).filter(row => {
-                        const rowId = String(firstNonEmptyValue(row.SALESREPID, row.salesrepid, '') || '').trim();
-                        const customerName = getCustomerRepMapCustomerValue(row);
-                        const consigneeName = getCustomerRepMapConsigneeValue(row);
-                        return !!salesrepId && isActiveRequestCustomerMapping(row)
-                            && !(isRequestNaCustomerValue(consigneeName) && !isRequestNaCustomerValue(customerName))
-                            && matchSalesRepIdentity(getCustomerRepMapRepValue(row), canonicalName, rowId, salesrepId);
-                    });
-                    if (!rows.length) throw error;
-                }
-                const revision = signature;
-                if (typeof isCurrent === 'function' && !isCurrent()) return null;
-                if (securityEpoch !== requestMappingSecurityEpoch || owner !== getRequestModalLookupOwnerSignature()) return null;
-                if (signature !== getRequestModalCustomerMappingCacheSignature()) throw new Error('Customer mappings changed during loading. Refresh to retry.');
-                if (!rows.every(row => isActiveRequestCustomerMapping(row))) throw new Error('Customer mapping response did not match the selected rep.');
-                const identities = rows.map(row => JSON.stringify([
-                    salesrepId || row.salesrepid,
-                    row.customeridentityid,
-                    firstNonEmptyValue(row.consigneeidentityid, row.consigneeid, '')
-                ]));
-                if (new Set(identities).size !== rows.length) throw new Error('Customer mapping identities are ambiguous.');
-                if (!getRequestSelectedSalesrepId(repName) && salesrepId && !executiveDirectory) {
-                    resolvedByName = true;
-                    const mappingPairKey = row => JSON.stringify([
-                            String(firstNonEmptyValue(row.SALESREPID, row.salesrepid, row.request_selected_salesrep_id, '') || '').trim().toUpperCase(),
-                            String(firstNonEmptyValue(row.CUSTOMERIDENTITYID, row.customeridentityid, '') || '').trim().toUpperCase(),
-                            String(firstNonEmptyValue(row.CONSIGNEEID, row.consigneeid, row.consigneeidentityid, '') || '').trim().toUpperCase()
-                    ]);
-                    const mergedRows = new Map((Array.isArray(customerRepMapRows) ? customerRepMapRows : []).map(row => [mappingPairKey(row), row]));
-                    (getRequestMappedRepDirectory().rowsBySalesrepId.get(salesrepId) || []).forEach(row => mergedRows.set(mappingPairKey(row), row));
-                    rows.forEach(row => mergedRows.set(mappingPairKey(row), row));
-                    customerRepMapRows = Array.from(mergedRows.values());
-                    Object.defineProperty(customerRepMapRows, 'mappingRevision', { value: signature });
-                    requestMappedRepSource = null;
-                    if (normalizeRepMatchToken(normalizeRepDisplayOrder(tempSelectedReqRep))
-                        === normalizeRepMatchToken(normalizeRepDisplayOrder(repName))) tempSelectedReqSalesrepId = salesrepId;
-                }
-                const entry = { rows, revision, signature, owner, salesrepCanonicalKey, universal: executiveDirectory, stale: false };
-                requestMappingRpcCache.set(salesrepId, entry);
-                requestModalCustomerOptionRowsCache.delete(salesrepId);
-                requestModalCustomerGroupCacheKey = '';
-                requestExistingFolderGroupsCacheKey = '';
-                getRequestModalCustomerOptionsForRep(repName);
-                const preparedGroups = buildExistingRequestFolderCustomerGroups(repName);
-                const groupCacheKey = JSON.stringify([salesrepId, signature, revision, getExistingRequestFolderRowsSignature(repName)]);
-                requestExistingFolderGroupsByRepCache.set(groupCacheKey, preparedGroups);
-                while (requestExistingFolderGroupsByRepCache.size > 32) {
-                    requestExistingFolderGroupsByRepCache.delete(requestExistingFolderGroupsByRepCache.keys().next().value);
-                }
-                return entry;
-            })().catch(error => {
-                if (isRequestModalCustomerAuthorizationFailure(error)) clearRequestModalCustomerMappingOwnerState();
-                throw error;
-            });
-            loads.set(inflightKey, load);
-            return load.finally(() => { if (loads.get(inflightKey) === load) loads.delete(inflightKey); });
-        }
-
-
         function scheduleRequestModalReferencePrefetch(attempt = 0, owner = getRequestModalLookupOwnerSignature()) {
             setTimeout(() => {
                 if (!currentUser || owner !== getRequestModalLookupOwnerSignature()) return;
@@ -41850,10 +41736,10 @@ function syncDriveReturnedSelectionToolbar() {
                 const verifiedDirectory = selectedId === JD_EXECUTIVE_SALESREP_ID
                     ? cached?.owner === requestMappingRpcCacheOwner && cached.universal === true
                     : hasVerifiedRequestRepCanonicalDirectory(cached, requestMappingRpcCacheOwner);
-                if (requestModalCustomerOptionsReady && verifiedDirectory) return Promise.resolve(true);
+                if (requestModalCustomerOptionsReady && verifiedDirectory && isRequestRepDirectoryFresh(cached)) return Promise.resolve(true);
             }
             if (!force && requestModalCustomerOptionsLoadPromise) return requestModalCustomerOptionsLoadPromise;
-            let generation = ++requestMappingReadGeneration;
+            const attempt = { generation: ++requestMappingReadGeneration };
             const requestActor = normalizePushUsername(currentUser || nativeAuthProfile?.username || '');
             const requestGeneration = requestModalAsyncGeneration;
             const rep = tempSelectedReqRep;
@@ -41862,30 +41748,9 @@ function syncDriveReturnedSelectionToolbar() {
             requestModalCustomerOptionsError = '';
             const loadPromise = (async () => {
                 if (!rep) await prefetchRequestModalCustomerOptions(force);
-                if (requestGeneration !== requestModalAsyncGeneration || generation !== requestMappingReadGeneration) return false;
-                let entry = null;
-                for (let attempt = 0; attempt < 2; attempt += 1) {
-                    const attemptOwner = getRequestModalLookupOwnerSignature();
-                    const attemptSecurityEpoch = requestMappingSecurityEpoch;
-                    entry = await loadRequestModalCustomerOptionsForRep(rep, false,
-                        () => requestGeneration === requestModalAsyncGeneration && generation === requestMappingReadGeneration && rep === tempSelectedReqRep);
-                    if (entry) break;
-                    const stillCurrent = requestGeneration === requestModalAsyncGeneration && rep === tempSelectedReqRep
-                        && requestActor && requestActor === normalizePushUsername(currentUser || nativeAuthProfile?.username || '');
-                    const scopeChanged = attemptOwner !== getRequestModalLookupOwnerSignature()
-                        || attemptSecurityEpoch !== requestMappingSecurityEpoch;
-                    if (attempt === 0 && stillCurrent && scopeChanged) {
-                        // A same-user permission/identity refresh invalidated the in-flight result. Rebind
-                        // to the new owner and retry once; actual rep or account switches still cancel.
-                        syncRequestModalCustomerMappingOwner();
-                        generation = requestMappingReadGeneration;
-                        requestModalCustomerOptionsLoading = true;
-                        requestModalCustomerOptionsLoadPromise = loadPromise;
-                        continue;
-                    }
-                    break;
-                }
-                if (requestGeneration !== requestModalAsyncGeneration || generation !== requestMappingReadGeneration || rep !== tempSelectedReqRep) return false;
+                if (requestGeneration !== requestModalAsyncGeneration || attempt.generation !== requestMappingReadGeneration) return false;
+                const entry = await loadCurrentRequestRepDirectory(rep, requestActor, requestGeneration, attempt, () => loadPromise);
+                if (requestGeneration !== requestModalAsyncGeneration || attempt.generation !== requestMappingReadGeneration || rep !== tempSelectedReqRep) return false;
                 if (!entry) return false;
                 const id = getRequestSelectedSalesrepId(rep)
                     || String(entry.rows?.[0]?.salesrepid || entry.rows?.[0]?.SALESREPID || '').trim();
@@ -41896,21 +41761,19 @@ function syncDriveReturnedSelectionToolbar() {
                 requestModalCustomerOptionsReady = getRequestModalCustomerOptionsForRep(rep).length > 0;
                 return requestModalCustomerOptionsReady;
             })().catch(error => {
-                if (generation === requestMappingReadGeneration && rep === tempSelectedReqRep) {
-                    if (isRequestModalCustomerAuthorizationFailure(error)) {
-                        clearRequestModalCustomerMappingOwnerState();
-                    } else {
-                        const prior = requestMappingRpcCache.get(getRequestSelectedSalesrepId(rep));
-                        if (prior && prior.owner === requestMappingRpcCacheOwner && Array.isArray(prior.rows) && prior.rows.length) {
-                            prior.stale = true;
-                            requestModalCustomerOptionsReady = true;
-                        }
+                if (attempt.generation !== requestMappingReadGeneration || rep !== tempSelectedReqRep) return false;
+                if (isRequestModalCustomerAuthorizationFailure(error)) clearRequestModalCustomerMappingOwnerState();
+                else {
+                    const prior = requestMappingRpcCache.get(getRequestSelectedSalesrepId(rep));
+                    if (prior?.owner === requestMappingRpcCacheOwner && prior.rows?.length) {
+                        prior.stale = true;
+                        requestModalCustomerOptionsReady = true;
                     }
-                    requestModalCustomerOptionsError = error?.message || 'Customer mappings are unavailable. Refresh before creating a Request.';
                 }
+                requestModalCustomerOptionsError = error?.message || 'Customer mappings are unavailable. Refresh before creating a Request.';
                 return false;
             }).finally(() => {
-                if (generation === requestMappingReadGeneration) {
+                if (attempt.generation === requestMappingReadGeneration) {
                     requestModalCustomerOptionsLoading = false;
                     requestModalCustomerOptionsLoadPromise = null;
                     if (requestGeneration === requestModalAsyncGeneration) refreshRequestModalCustomerStepIfVisible();
@@ -41929,7 +41792,7 @@ function syncDriveReturnedSelectionToolbar() {
             const executiveDirectory = id === JD_EXECUTIVE_SALESREP_ID && isUniversalRequestDirectoryRep(repName);
             if (!executiveDirectory && cachedOptions?.owner === owner && cachedOptions.universal !== true && Array.isArray(cachedOptions.rows)
                 && (cachedOptions.signature === signature || cachedOptions.stale === true)) return cachedOptions.rows;
-            const cached = id ? requestMappingRpcCache.get(id) : null;
+            const cached = id ? restoreRequestRepDirectory(id, owner) : null;
             if (executiveDirectory) {
                 const rows = mergeRequestModalCustomerOptions([buildRequestModalNaCustomerOption(id)], buildSalesRepCustomerDirectory(repName, id), cached?.owner === owner && Array.isArray(cached.rows) ? cached.rows : [])
                     .filter(option => !(isRequestNaCustomerValue(option.consigneeName) && !isRequestNaCustomerValue(option.customerName)));
@@ -43207,49 +43070,7 @@ function syncDriveReturnedSelectionToolbar() {
                     </div>
                 </div>
             </div>` : '';
-            let html = '';
-            html += requestActionHtml;
-            items.forEach((item) => {
-                const safeDomId = esc(item.DOM_ID);
-                const safeDomIdJs = escJsAttrValue(item.DOM_ID);
-                const holdOverrideActive = isHoldReleaseOverrideActiveForItem(item);
-                const bloomHoldCode = holdOverrideActive ? '' : String(firstNonEmptyValue(item.HOLDSTOPCODE, item.holdstopcode, item.HOLSTOPCODE, item.holstopcode, '') || '').trim();
-                const bloomHoldReason = holdOverrideActive ? '' : String(firstNonEmptyValue(item.HOLDSTOPREASON, item.holdstopreason, item.HOLD_STOP_REASON, item.hold_stop_reason, '') || '').trim();
-                const bloomHoldHtml = bloomHoldCode || bloomHoldReason
-                    ? `<div class="app-bloom-picker-hold-status mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900" data-inventory-card-field="holdstopstatus"><span class="font-black uppercase">${bloomHoldCode.includes('S') ? 'STOP' : 'HOLD'}${bloomHoldCode ? ` ${esc(bloomHoldCode)}` : ''}</span>${bloomHoldReason ? `<span class="ml-2" data-inventory-card-field="holdstopreason">${esc(bloomHoldReason)}</span>` : ''}</div>`
-                    : '';
-                const isTree = item.PLANTGROUPCODE && String(item.PLANTGROUPCODE).includes('330_TREES');
-                const needsCaliper = isTree && ['#7','#10','#15','#25','#45'].includes(item.CONTSIZE);
-                const orderSpec = firstNonEmptyValue(getItemDisplayValue(item, 'SPEC', 'drive'), item.REQ_SPEC, '');
-                const orderCaliper = firstNonEmptyValue(getItemDisplayValue(item, 'CALIPER', 'drive'), item.REQ_CALIPER, '');
-                const photoEntries = getBloomPickerOrderItemPhotoEntries(item);
-                const firstPhoto = photoEntries[0] && photoEntries[0].url ? photoEntries[0].url : '';
-                const photoCsv = String(getSharedAppPhotoLinkCsv(item, { includePending: false }) || '').trim();
-                const selectedForRequest = bloomPickerRequestRowIds.has(String(item.DOM_ID || '').trim());
-                const mediaHtml = firstPhoto
-                    ? `<button type="button" class="shrink-0 text-center" onclick="event.stopPropagation(); openPhotoModal('${escJsAttrValue(photoCsv || firstPhoto)}','${escJsAttrValue(item.COMMONNAME || 'Bloom Picker Photo')}'); return false;">${buildDeferredCardPhotoImg(getDirectImageUrl(firstPhoto, 'card-corner'), { className: 'h-20 w-20 rounded-xl border border-slate-200 bg-slate-50 object-cover shadow-sm' })}<div class="mt-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[8px] font-black uppercase tracking-[0.12em] text-slate-500">${photoEntries.length} Photo${photoEntries.length === 1 ? '' : 's'}</div></button>`
-                    : `<button type="button" class="shrink-0 h-20 w-24 rounded-xl border ${selectedForRequest ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-dashed border-blue-200 bg-white text-blue-600'} px-2 text-center text-[9px] font-black uppercase tracking-[0.12em] shadow-sm active:scale-95" onclick="event.stopPropagation(); return toggleBloomPickerOrderRequestRow('${safeDomIdJs}')"><i class="ph-bold ${selectedForRequest ? 'ph-check-circle' : 'ph-camera-plus'} mb-1 block text-lg"></i>${selectedForRequest ? 'Request Added' : 'Request Photo'}</button>`;
-                html += `<div class="rounded-xl border border-green-100 bg-[#f6fffb] p-4 shadow-sm">
-                    <div class="flex items-start justify-between gap-3">
-                        <div class="min-w-0">
-                            <div class="text-sm font-black text-slate-900 leading-tight">${esc(item.COMMONNAME || 'Unknown')}</div>
-                            <div class="mt-1 text-[11px] font-semibold text-slate-500">${esc(item.CONTSIZE || '-')} | Loc: ${esc(item.LOCATIONCODE || '-')} | Lot: ${esc(item.LOTCODE || '-')}</div>
-                    <div class="mt-2 flex flex-wrap gap-1.5 text-[9px] font-black uppercase tracking-[0.12em]">${buildInventoryQuantityChipsHtml(item, { compact: true })}${buildInventoryCardFieldChipsHtml(item, { compact: true })}</div>${bloomHoldHtml}
-                        </div>
-                        <div class="flex shrink-0 items-start gap-2">
-                            ${mediaHtml}
-                            <div class="hidden rounded-xl border border-slate-200 bg-white px-3 py-2 text-right shadow-sm sm:block"><div class="text-[9px] font-black uppercase tracking-[0.16em] text-slate-400">Item</div><div class="mt-1 text-[11px] font-mono font-bold text-slate-700">${esc(item.ITEMCODE || '-')}</div></div>
-                        </div>
-                    </div>
-                    <div class="mt-3 grid grid-cols-1 gap-2 md:grid-cols-4">
-                        <div><label class="text-[9px] font-bold text-gray-500 uppercase ml-1">Order Qty</label><input type="number" min="0" step="1" class="bp-item-qty-input w-full p-2 border border-green-200 rounded-md text-sm font-bold focus:border-[#007a4d] focus:outline-none" placeholder="Qty" data-dom-id="${safeDomId}"></div>
-                        <div><label class="text-[9px] font-bold text-gray-500 uppercase ml-1">Reserve</label><select class="bp-item-reserve-input w-full p-2 border border-green-200 rounded-md text-sm font-bold focus:border-[#007a4d] focus:outline-none" data-dom-id="${safeDomId}"><option value="NO">NO</option><option value="YES">YES</option></select></div>
-                        <div class="md:col-span-2"><label class="text-[9px] font-bold text-gray-500 uppercase ml-1">Desired Spec</label><input type="text" class="bp-item-spec-input w-full p-2 border border-green-200 rounded-md text-sm focus:border-[#007a4d] focus:outline-none" placeholder="Enter spec or leave blank" data-dom-id="${safeDomId}" value="${escapeQueueNoteText(orderSpec)}"></div>
-                        ${needsCaliper ? `<div class="md:col-span-2"><label class="text-[9px] font-bold text-gray-500 uppercase ml-1">Desired Caliper</label><input type="text" class="bp-item-caliper-input w-full p-2 border border-green-200 rounded-md text-sm focus:border-[#007a4d] focus:outline-none" placeholder="Enter caliper or leave blank" data-dom-id="${safeDomId}" value="${escapeQueueNoteText(orderCaliper)}"></div>` : ''}
-                    </div>
-                </div>`;
-            });
-            container.innerHTML = html;
+            container.innerHTML = requestActionHtml + items.map(renderBloomOrderInventoryRow).join('');
         }
 
         function openBloomPickerModal(options = {}) {
@@ -57243,57 +57064,6 @@ function syncDriveReturnedSelectionToolbar() {
             if (salesIntelligenceFilters.search && ![card.itemCode,card.summary,card.row?.COMMONNAME,card.row?.LOCATIONCODE].join(' ').toLowerCase().includes(salesIntelligenceFilters.search.toLowerCase())) return false;
             if (rep && card.reps instanceof Set && card.reps.size && !Array.from(card.reps).some((value) => normalizeRepMatchToken(value) === rep)) return false;
             return true;
-        }
-
-        function renderSmartMovesIntelligence() {
-            const root = document.getElementById('smart-moves-intelligence-panel');
-            if (!root) return;
-            warmSalesIntelligenceData();
-            if (!salesIntelligenceRequiredDataReady()) {
-                setTimeout(syncRequestSalesImpactEntrypoints, 0);
-                root.innerHTML = '<section class="sales-intelligence-shell"><div class="sales-intelligence-empty" role="status">Hydrating live inventory, SOC, and reserves values…</div></section>';
-                return;
-            }
-            const model = buildSalesIntelligenceModel();
-            const mode = getSalesIntelligenceMode();
-            const isAdmin = !!getRoleAccessState().isAdmin;
-            const selectedRep = getSalesIntelligenceSelectedRep(model);
-            if (!salesIntelligenceFilters.rep && mode === 'rep') salesIntelligenceFilters.rep = selectedRep;
-            const repCards = mode === 'rep' ? buildSalesRepIntelligenceCards(model, selectedRep) : null;
-            const specialView = mode === 'admin' && ['hold-risk','shear-guard'].includes(salesIntelligenceFilters.move);
-            const filteredCards = applyInventoryExcelFilters('smart',(specialView ? buildSmartHoldCards(model) : mode === 'admin' ? model.moveCards : [...repCards.missed, ...repCards.customers]).filter(salesIntelligenceCardMatchesFilters));
-            const cards = mode === 'admin' && salesIntelligenceFilters.move === 'all'
-                ? prioritizeSalesIntelligenceCards(filteredCards)
-                : filteredCards.slice().sort((left, right) => right.value - left.value).slice(0, 30);
-            warmSmartHoldContext(cards.map(card => card.row));
-            const repOptions = Array.from(model.repOptions.values()).sort((left, right) => left.localeCompare(right));
-            const stateOptions = Array.from(model.stateOptions).sort();
-            const plantOptions = [...new Set(model.inventoryFacts.map(fact => fact.group))].sort().map(group => ({ key: group, label: group }));
-            const sizeOptions = [...new Set(model.inventoryFacts.map(fact => fact.size))].sort((a,b) => a.localeCompare(b, undefined, { numeric: true }));
-            const option = (value, label, selected) => `<option value="${escapeHtml(value)}"${selected ? ' selected' : ''}>${escapeHtml(label)}</option>`;
-            const adminMoves = [{ value: 'all', label: 'All Moves' }, { value: 'hold', label: 'Hold' }, { value: 'photo', label: 'Photo Bottleneck' }, { value: 'geo', label: 'Geo Surplus' }, { value: 'move-up', label: 'Move Up' }, { value: 'hold-risk', label: 'Hold Risk (GDD)' }, { value: 'shear-guard', label: 'Shear Load Guard' }];
-            const reasonTabs = mode === 'admin' ? '<div class="smart-reason-tabs" role="group" aria-label="Reason views">' + adminMoves.map(entry => '<button type="button" aria-pressed="' + (salesIntelligenceFilters.move === entry.value) + '" onclick="return setSalesIntelligenceFilter(\'move\',\'' + entry.value + '\')">' + entry.label + '</button>').join('') + '</div>' : '';
-            const repMoves = [{ value: 'all', label: 'All Opportunities' }, { value: 'missed', label: 'Missed Sales' }, { value: 'add-on', label: 'Customer Add-On' }];
-            const filtersHtml = `<div class="sales-intelligence-filters">
-                <label><span>Sales Rep</span><select onchange="return setSalesIntelligenceFilter('rep',this.value)" ${mode === 'rep' && !isAdmin ? 'disabled' : ''}>${option('', mode === 'rep' ? selectedRep || 'My Territory' : 'All Sales Reps', !salesIntelligenceFilters.rep)}${repOptions.map((rep) => option(rep, rep, normalizeRepMatchToken(salesIntelligenceFilters.rep || (mode === 'rep' ? selectedRep : '')) === normalizeRepMatchToken(rep))).join('')}</select></label>
-                <label><span>State / Geography</span><select onchange="return setSalesIntelligenceFilter('state',this.value)">${option('', 'All States', !salesIntelligenceFilters.state)}${stateOptions.map((state) => option(state, state, salesIntelligenceFilters.state === state)).join('')}</select></label>
-                <label><span>Plant Group</span><select onchange="return setSalesIntelligenceFilter('plant',this.value)">${option('', 'All Plant Groups', !salesIntelligenceFilters.plant)}${plantOptions.map((entry) => option(entry.key, entry.label, salesIntelligenceFilters.plant === entry.key)).join('')}</select></label>
-                <label><span>Container Size</span><select onchange="return setSalesIntelligenceFilter('size',this.value)">${option('','All Sizes',!salesIntelligenceFilters.size)}${sizeOptions.map(size=>option(size,size,salesIntelligenceFilters.size===size)).join('')}</select></label>
-                <label class="smart-move-type-filter"><span>Move Type</span><select onchange="return setSalesIntelligenceFilter('move',this.value)">${(mode === 'admin' ? adminMoves : repMoves).map((entry) => option(entry.value, entry.label, salesIntelligenceFilters.move === entry.value)).join('')}</select></label>
-                <label><span>Hold Reason</span><select onchange="return setSalesIntelligenceFilter('hold',this.value)">${option('','All Hold Reasons', !salesIntelligenceFilters.hold)}${globalThis.AgDataHoldIntelligence.reasonsFor(fullInventory, getSmartHoldContext().history).map(reason => option(reason,reason,salesIntelligenceFilters.hold === reason)).join('')}</select></label>
-                <label><span>Search</span><input aria-label="Search Smart Moves" value="${escapeHtml(salesIntelligenceFilters.search)}" onchange="return setSalesIntelligenceFilter('search',this.value)" placeholder="Item, name or location"></label>
-            </div>`;
-            const kpiModel = getFilteredSmartMoveKpis(model, filteredCards);
-            const kpis = mode === 'admin' ? `<div class="sales-intelligence-kpi-strip" aria-label="13-Week Live Rolling Position">
-                ${renderSalesIntelligenceKpi('F1 OPEN STOCK (27.F1)', kpiModel.totals.f1Units, kpiModel.totals.f1Value, 'DriveAround', model.timestamps.drive, { rowCount: kpiModel.traceRows.f1, context: '<= 27.F1 Open Stock' })}
-                ${renderSalesIntelligenceKpi('S1 PULL-FORWARD (27.S1)', kpiModel.totals.s1Units, kpiModel.totals.s1Value, 'DriveAround', model.timestamps.drive, { rowCount: kpiModel.traceRows.s1, context: '27.S1 Available' })}
-                ${renderSalesIntelligenceKpi('TRAPPED ON HOLD', kpiModel.totals.trappedUnits, kpiModel.totals.trappedValue, 'DriveAround', model.timestamps.drive, { rowCount: kpiModel.traceRows.trapped, context: 'Hold/Stop inventory across the active horizon' })}
-                ${renderSalesIntelligenceKpi('ACTIVE SOC + RESERVES', kpiModel.totals.coverageUnits, kpiModel.totals.coverageValue, kpiModel.coverage.source, Math.max(model.timestamps.soc, model.timestamps.reserves, model.timestamps.drive), { rowCount: kpiModel.traceRows.coverage, context: kpiModel.coverage.context })}
-            </div>` : `<div class="sales-intelligence-rep-summary"><strong>${escapeHtml(selectedRep || 'Sales Rep')}</strong><span>${escapeHtml(Array.from(repCards.territoryStates).sort().join(', ') || 'Mapped customer geography')}</span></div>`;
-            root.innerHTML = `<section class="sales-intelligence-shell" data-sales-intelligence-mode="${escapeHtml(mode)}"><div class="sales-intelligence-heading"><div><span>Smart Sales & Inventory Move Intelligence</span><h2>${mode === 'admin' ? 'Make the Correct Move' : 'Missed Sales & Geographical Leverage'}</h2><p>Live 13-week rolling position · ${escapeHtml(SALES_INTELLIGENCE_HORIZON.join(' → '))}</p></div><div class="sales-intelligence-mode-toggle"><button type="button" class="${mode === 'admin' ? 'active' : ''}" ${isAdmin ? '' : 'disabled'} onclick="return setSalesIntelligenceMode('admin')">ADMIN / INVENTORY COMMAND</button><button type="button" class="${mode === 'rep' ? 'active' : ''}" onclick="return setSalesIntelligenceMode('rep')">SALES REP VIEW</button></div></div><details class="smart-nursery-lifecycle"><summary>12-stage nursery lifecycle</summary><ol>${globalThis.AgDataHoldIntelligence.nurseryStages.map(stage => '<li>'+escapeHtml(stage.label+' · '+stage.timing)+'</li>').join('')}</ol><p>Clear the whole Location + ItemCode + SaleYear bed before Can Filling. Season Y shift lots are reserved for Planting.</p></details>${reasonTabs}${filtersHtml}${kpis}${specialView ? renderSmartWeatherBar() : ''}
-                <div class="sales-intelligence-section-title"><strong>${mode === 'admin' ? 'Prioritized Smart Move Cards' : 'MISSED SALES & GEO OPPORTUNITIES · MY CUSTOMERS, RESERVES & OPEN ORDERS'}</strong><span>${cards.length} prioritized</span></div>
-                <div class="sales-intelligence-cards">${cards.map((card) => renderSalesIntelligenceCard(card, mode)).join('') || '<div class="sales-intelligence-empty">No verified opportunities match the active filters.</div>'}</div></section>`;
-            syncRequestSalesImpactEntrypoints();
         }
 
         function refreshSalesInventoryIntelligence() {
@@ -76789,13 +76559,12 @@ function syncDriveReturnedSelectionToolbar() {
         let bloomPickerTraySwipeState = { row: null, surface: null, startX: 0, startY: 0, deltaX: 0, startOffset: 0, dragging: false };
         let bloomPickerTraySwipeMoveBound = false;
 
-        function getBloomPickerTrayRowHtml(item, index = 0) {
+        function getBloomPickerTrayRowHtml(item) {
             if (!item) return '';
             if (item.HL_ORDER === true) return `<div class="rounded-xl border border-emerald-200 bg-white p-3"><div class="flex justify-between gap-2"><strong>${escapeHtml(item.commonname)} · ${escapeHtml(item.contsize)}</strong><button type="button" class="min-h-[44px] px-2 text-red-700" ${buildFastInvokeAttrs('removeBloomPickerTrayRow', [item.DOM_ID], 'Remove HL row')}>Remove</button></div><div class="text-sm">HL Order · ${escapeHtml(item.itemcode)} · ${escapeHtml(item.locationcode)} · Ordered ${escapeHtml(item.quantityordered)}</div></div>`;
             const domId = String(firstNonEmptyValue(item.DOM_ID, item.dom_id, '') || '').trim();
             if (!domId) return '';
             const safeDomId = escapeHtml(domId);
-            const safeDomIdJs = escJsAttrValue(domId);
             const title = escapeHtml(firstNonEmptyValue(item.COMMONNAME, item.commonname, 'Unknown'));
             const contSize = escapeHtml(firstNonEmptyValue(item.CONTSIZE, item.contsize, '-'));
             const itemCode = escapeHtml(firstNonEmptyValue(item.ITEMCODE, item.itemcode, '-'));
@@ -76812,7 +76581,7 @@ function syncDriveReturnedSelectionToolbar() {
             const spec = String(getItemDisplayValue(item, 'SPEC', 'drive') || '').trim();
             const caliper = String(getItemDisplayValue(item, 'CALIPER', 'drive') || '').trim();
             return `<div class="bloom-picker-tray-row" data-cart-dom-id="${safeDomId}">
-                <button type="button" class="bloom-picker-tray-action" onclick="return removeBloomPickerTrayRow('${safeDomIdJs}')"><i class="ph-bold ph-trash"></i><span>Remove</span></button>
+                <button type="button" tabindex="-1" aria-hidden="true" data-bloom-remove class="bloom-picker-tray-action" ${buildFastInvokeAttrs('removeBloomPickerTrayRow', [domId], 'Remove row')}>Remove</button>
                 <div class="bloom-picker-tray-surface rounded-2xl border border-emerald-100 bg-white px-3 py-2 shadow-sm">
                     <div class="app-bloom-card-header">
                         <div class="app-bloom-card-photo-column"><div class="app-bloom-card-photo">${photoHtml}${photoCountHtml}</div>${photoDateHtml}</div>
@@ -76820,7 +76589,7 @@ function syncDriveReturnedSelectionToolbar() {
                             <div class="truncate text-sm font-black leading-tight text-slate-900">${title} ${contSize}</div>
                             <div class="mt-0.5 truncate text-[11px] font-bold text-slate-500">${itemCode}</div>
                         </div>
-                        <div class="app-bloom-card-index shrink-0 rounded-full border border-emerald-100 bg-emerald-50 px-2 py-1 text-[9px] font-black uppercase text-[#007a4d]">${index + 1}</div>
+                        ${buildBloomRemoveControl(domId)}
                     </div>
                     <div class="app-bloom-card-meta text-[9px] font-black uppercase" aria-label="Row details">
                         <span>LOC ${locationCode}</span><span>LOT ${lotCode}</span><span>PRI ${priority}</span><span>DESIGLOC ${desigLoc}</span>
@@ -76870,7 +76639,7 @@ function syncDriveReturnedSelectionToolbar() {
             container.addEventListener('touchcancel', handleBloomPickerTraySwipeEnd, { passive: true });
             container.addEventListener('click', (event) => {
                 const row = event.target.closest('.bloom-picker-tray-row');
-                if (!row || event.target.closest('.bloom-picker-tray-action')) return;
+                if (!row || event.target.closest('[data-bloom-remove]')) return;
                 if (!row.classList.contains('swipe-open')) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
@@ -76965,12 +76734,12 @@ function syncDriveReturnedSelectionToolbar() {
             releaseBloomPickerTraySwipeMoveListener();
         }
 
-        function removeBloomPickerTrayRow(domId = '') {
+        function removeBloomPickerTrayRow(domId = '', inOrder = false) {
             const safeDomId = String(domId || '').trim();
             if (!safeDomId || !selectedItems.has(safeDomId)) return false;
             if (safeDomId.startsWith('hl-order:')) { void removeHlDraftRow(safeDomId.slice(9)); return false; }
             toggleGlobalItem(safeDomId, false);
-            if (cartPanelOpen) renderBloomPickerTrayRows();
+            if (inOrder) renderBloomPickerOrderListPreservingInputs();
             return false;
         }
 
@@ -107087,14 +106856,12 @@ if (detailSourceView === 'review' || detailSourceView === 'move-up' || (detailSo
         }
 
         function getExistingRequestPickerSearchRenderOptions(options = {}) {
-            const touchOptimized = isIOSDevice() || isStandaloneApp() || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
             return {
                 force: true,
-                debounceDelay: touchOptimized ? 220 : 90,
-                typingDelay: touchOptimized ? 240 : 80,
-                allowWhileTyping: false,
+                skipDebounce: true,
+                allowWhileTyping: true,
                 allowDuringExtendedBlock: true,
-                ...((options && typeof options === 'object') ? options : {})
+                ...(options || {})
             };
         }
 
