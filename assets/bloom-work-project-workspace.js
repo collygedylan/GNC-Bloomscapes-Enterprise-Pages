@@ -3,17 +3,38 @@ const workBedKey = (row,name) => row?.[name] ?? row?.[name.toUpperCase()];
 const workBedOnHand = row => Number(String(workBedKey(row,'ptronhand') ?? workBedKey(row,'on_hand') ?? '').replaceAll(',',''));
 const workBedNumber = value => value===null || value===undefined || value==='' ? null : Number(value);
 
-/** @param {number} quantity Canonical source On Hand. @param {number} cpb Measured cans per bed.
- * @param {object} block Confirmed target capacity. @param {boolean} sameBlock Whether the source is already in the target.
- * @returns {object} Measured move size and target capacity verdict. */
-function bloomWorkBedVerdict(quantity,cpb,block,sameBlock = false) {
+function workBedUsage(rows) {
+    let beds = 0;
+    let unmappedCount = 0;
+    for (const {quantity,cpb} of rows) {
+        if (Number.isFinite(Number(cpb)) && Number(cpb)>0) beds += Number(quantity)/Number(cpb);
+        else unmappedCount++;
+    }
+    return {beds,unmappedCount};
+}
+
+/** @param {number} quantity Canonical source On Hand. @param {object} evidence Target block receipt.
+ * @param {boolean} sameBlock Whether the source is already counted in the target.
+ * @returns {object} Capacity breakdown and projected move verdict. */
+function bloomWorkBedVerdict(quantity,evidence,sameBlock = false) {
+    const {totalBlockBeds,sourceCpb,inventory,plantings} = evidence;
+    const live = workBedUsage(inventory), reserved = workBedUsage(plantings);
+    const unmappedCount = live.unmappedCount+reserved.unmappedCount;
+    const total = workBedNumber(totalBlockBeds), cpb = workBedNumber(sourceCpb);
+    const liveOccupiedBeds = live.beds, reservedScheduleBeds = reserved.beds;
+    const trueOpenBeds = Number.isFinite(total) && total>0 && !unmappedCount
+        ? total-liveOccupiedBeds-reservedScheduleBeds : null;
     const needed = quantity>0 && cpb>0 ? quantity/cpb : null;
-    const total = workBedNumber(block?.total), occupied = workBedNumber(block?.occupied), open = workBedNumber(block?.remaining);
-    const evidence = [needed,total,occupied,open].every(value=>value!==null && Number.isFinite(value))
-        && total>0 && occupied>=0 && !block.unresolved;
-    const remaining = evidence ? open-(sameBlock ? 0 : needed) : null;
-    return {quantity,cpb,needed,total,occupied,open,remaining,
+    const remaining = trueOpenBeds!==null && Number.isFinite(needed) ? trueOpenBeds-(sameBlock ? 0 : needed) : null;
+    return {quantity,cpb,needed,total,liveOccupiedBeds,reservedScheduleBeds,trueOpenBeds,remaining,unmappedCount,
+        itemCount:new Set(inventory.map(row=>row.itemcode)).size,scheduleCount:plantings.length,
         status:remaining===null ? 'unverified' : remaining>=-1e-9 ? 'fits' : 'over'};
+}
+
+function workBedAnchorRemaining(block,needed) {
+    const open = workBedNumber(block?.remaining);
+    if (!block || !(Number(block.total)>0) || block.unresolved || !Number.isFinite(open) || !Number.isFinite(needed)) return null;
+    return open-needed;
 }
 
 /** @param {object} source Physical work project row. @param {object[]} inventory Same-farm scoped inventory.
@@ -28,10 +49,11 @@ function bloomWorkBedAnchor(source,inventory,blocks,cpb) {
         if (block && block!==sourceBlock && workBedOnHand(row)>0) candidates.set(block,(candidates.get(block) || 0)+workBedOnHand(row));
     }
     const capacity = new Map(blocks.map(block=>[block.block,block]));
+    const needed = cpb>0 && workBedOnHand(source)>0 ? workBedOnHand(source)/cpb : null;
     const options = [...candidates].map(([block,quantity])=>({block,quantity,
-        verdict:bloomWorkBedVerdict(workBedOnHand(source),cpb,capacity.get(block))}));
-    const fits = options.filter(option=>option.verdict.status==='fits');
-    if (fits.length) return fits.sort((a,b)=>b.verdict.remaining-a.verdict.remaining || b.quantity-a.quantity
+        remaining:workBedAnchorRemaining(capacity.get(block),needed)}));
+    const fits = options.filter(option=>option.remaining!==null && option.remaining>=-1e-9);
+    if (fits.length) return fits.sort((a,b)=>b.remaining-a.remaining || b.quantity-a.quantity
         || a.block.localeCompare(b.block))[0].block;
     return options.sort((a,b)=>b.quantity-a.quantity || a.block.localeCompare(b.block))[0]?.block || '';
 }
@@ -54,10 +76,7 @@ function formatBedNumber(value) {
     return value===null || !Number.isFinite(value) ? 'Unverified' : workBedNumbers.format(value);
 }
 
-function showWorkBedVerdict(panel,source,detail,target,blocks) {
-    const select = panel.querySelector('[data-work-bed-target]');
-    const block = blocks.find(row=>row.block===target);
-    const value = bloomWorkBedVerdict(workBedOnHand(source),resolveWorkBedSourceCpb(source,detail.items),block,target===detail.block);
+function showWorkBedVerdict(panel,target,value) {
     const status = panel.querySelector('[data-work-bed-verdict]');
     status.dataset.verdict = value.status;
     status.textContent = value.status==='unverified' ? 'CPB / Block Capacity Unverified'
@@ -65,12 +84,32 @@ function showWorkBedVerdict(panel,source,detail,target,blocks) {
             : 'OVER CAPACITY (-'+formatBedNumber(-value.remaining)+' beds)';
     status.style.color = {unverified:'#fcd34d',fits:'#86efac',over:'#fca5a5'}[value.status];
     panel.querySelector('[data-work-bed-move]').textContent = 'Row Move Size: '+formatBedNumber(value.quantity)
-        +' units ÷ '+formatBedNumber(value.cpb)+' CPB = '+formatBedNumber(value.needed)+' beds';
-    panel.querySelector('[data-work-bed-capacity]').textContent = 'Total Beds: '+formatBedNumber(value.total)
-        +' · Currently Occupied Beds: '+formatBedNumber(value.occupied)+' · Open / Remaining Beds: '+formatBedNumber(value.open);
+        +' units \u00f7 '+formatBedNumber(value.cpb)+' CPB = '+formatBedNumber(value.needed)+' beds';
+    panel.querySelector('[data-work-bed-total]').textContent = formatBedNumber(value.total);
+    panel.querySelector('[data-work-bed-live]').textContent = workBedUsageText(value.liveOccupiedBeds,value.itemCount,'item');
+    panel.querySelector('[data-work-bed-plantings]').textContent = workBedUsageText(value.reservedScheduleBeds,value.scheduleCount,'planting');
+    panel.querySelector('[data-work-bed-open]').textContent = value.trueOpenBeds===null ? 'Unverified' : formatBedNumber(value.trueOpenBeds)+' beds';
+    panel.querySelector('[data-work-bed-unmapped]').textContent = value.unmappedCount
+        ? 'Rows without mapped CPB: '+value.unmappedCount+'. Bed subtotals include mapped rows only.' : '';
+    panel.querySelector('[data-work-bed-capacity]').hidden = false;
     const notes = panel.querySelector('[data-work-bed-notes]');
-    notes.disabled = value.status!=='fits' || !select.value;
+    notes.disabled = value.status!=='fits';
     notes.onclick = () => appendWorkBedNotes(panel,target,value);
+}
+
+function workBedUsageText(beds,count,noun) {
+    return formatBedNumber(beds)+' beds across '+count+' '+noun+(count===1 ? '' : 's');
+}
+
+function resetWorkBedVerdict(panel,message) {
+    const status = panel.querySelector('[data-work-bed-verdict]');
+    status.textContent = message;
+    delete status.dataset.verdict;
+    status.style.color = '';
+    panel.querySelector('[data-work-bed-move]').textContent = '';
+    panel.querySelector('[data-work-bed-capacity]').hidden = true;
+    panel.querySelector('[data-work-bed-unmapped]').textContent = '';
+    panel.querySelector('[data-work-bed-notes]').disabled = true;
 }
 
 function appendWorkBedNotes(panel,target,value) {
@@ -98,20 +137,41 @@ async function loadWorkBedPanel(panel,source,cache,current,signal) {
         const inventory = bloomscapesWorkBrowserRows().flatMap(row=>row.__physicalInventoryRows || [row]);
         const anchor = bloomWorkBedAnchor(source,inventory.map(row=>resolveCanonicalInventoryRow(row) || row),
             blocks,resolveWorkBedSourceCpb(source,sourceData.items));
-        mountWorkBedTargets(panel,select,source,sourceData,blocks,anchor);
+        mountWorkBedTargets(panel,select,source,blocks,anchor,current,signal);
     } catch (error) {
         if (current() && error.name!=='AbortError') status.textContent = 'CPB / Block Capacity Unverified · '+error.message;
     }
 }
 
-function mountWorkBedTargets(panel,select,source,detail,blocks,anchor) {
+function mountWorkBedTargets(panel,select,source,blocks,anchor,current,signal) {
     const blocksWithAnchor = new Set([...blocks.map(row=>row.block),anchor].filter(Boolean));
     const options = panel.querySelector('datalist');
     for (const block of [...blocksWithAnchor].sort()) options.append(new Option(block,block));
-    if (anchor) select.value = anchor;
-    const paint = ()=>showWorkBedVerdict(panel,source,detail,normalizeDriveBedBlock(select.value),blocks);
-    select.onchange = paint;
-    paint();
+    if (anchor && !select.value) select.value = anchor;
+    let check;
+    select.oninput = () => {
+        check?.abort();
+        resetWorkBedVerdict(panel,'Choose a target block to check bed space.');
+    };
+    select.onchange = () => {
+        check?.abort();
+        check = new AbortController();
+        void checkWorkBedTarget(panel,source,normalizeDriveBedBlock(select.value),current,AbortSignal.any([signal,check.signal]));
+    };
+    select.onchange();
+}
+
+async function checkWorkBedTarget(panel,source,target,current,signal) {
+    resetWorkBedVerdict(panel,target ? 'Checking bed space...' : 'Choose a target block to check bed space.');
+    if (!target) return;
+    try {
+        const evidence = await readBloomWorkBedSpace(target,workBedKey(source,'itemcode'),workBedKey(source,'contsize'),signal);
+        if (!current() || signal.aborted) return;
+        const sameBlock = target===normalizeDriveBedBlock(workBedKey(source,'locationcode'));
+        showWorkBedVerdict(panel,target,bloomWorkBedVerdict(workBedOnHand(source),evidence,sameBlock));
+    } catch (error) {
+        if (current() && !signal.aborted) resetWorkBedVerdict(panel,'CPB / Block Capacity Unverified - '+error.message);
+    }
 }
 
 /** @param {object} state Open Work Projects dialog. @param {Function} current Current dialog/farm/owner check.

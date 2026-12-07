@@ -1,8 +1,8 @@
 {
-  "version": "3.1.120",
-  "release": "AgData v3.1.120",
+  "version": "3.1.121",
+  "release": "AgData v3.1.121",
   "autoApply": true,
-  "commit": "a3f525bce85eb2adbd0c0c430572c6c5e46222a0",
+  "commit": "4e1a2614d3eb90f9ebd5a97b24373ccc06f5e63f",
   "stagingDonorCommit": "e2c74eec594d1215d048839df677f2ee43cb6d43",
   "stagingDonorMainCommit": "43040ea9782b5cbccca9a13150eb181f001245b1",
   "stagingDonorRelease": "AgMetric V1.01.012"

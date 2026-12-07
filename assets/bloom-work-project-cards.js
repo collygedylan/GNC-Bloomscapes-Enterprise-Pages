@@ -74,16 +74,27 @@ function renderBloomWorkProjectCard(row) {
         +(complete ? bloomWorkCrewForm(row) : '')+(approval ? bloomWorkApprovalForm(row) : '')+'</article>';
 }
 
-/** @param {object} row Selected inventory row. @param {number} index Display order. @returns {string} Project task form. */
-function renderBloomWorkCreateCard(row,index) {
-    const tasks = Object.entries(bloomWorkTaskLabels).filter(([key])=>key!=='grade_best')
-        .map(([key,label])=>'<label><input type="checkbox" name="'+key+'"> '+esc(label)+'</label>').join('');
-    return '<fieldset data-bloom-work-row="'+index+'"><legend>'+esc(bloomWorkTitle(row))+'</legend>'+tasks
-        +'<label>Grade Best % <input name="grade_best" type="number" inputmode="numeric" min="1" max="100" step="1"></label>'
-        +'<details data-work-bed-panel><summary class="rounded border px-2 py-1">Check Bed Space</summary>'
+function bloomWorkBedPanel(index) {
+    return '<details data-work-bed-panel><summary class="rounded border" style="width:fit-content;padding:.5rem .75rem;cursor:pointer">Check Bed Space</summary>'
+        +'<div style="display:grid;gap:.5rem;padding:.75rem 0">'
         +'<label>Target Block <input data-work-bed-target list="work-bed-blocks-'+index+'" placeholder="Choose or enter a block"></label>'
         +'<datalist id="work-bed-blocks-'+index+'"></datalist>'
-        +'<p data-work-bed-move></p><p data-work-bed-capacity></p><strong role="status" data-work-bed-verdict></strong>'
-        +'<button type="button" data-work-bed-notes disabled>Add Move to Notes</button></details>'
-        +'<label>Project notes <textarea name="notes" maxlength="3000"></textarea></label></fieldset>';
+        +'<p data-work-bed-move></p><div data-work-bed-capacity hidden>'
+        +'<p>Total Block Beds: <span data-work-bed-total></span></p>'
+        +'<p>Live Inventory Occupied: <span data-work-bed-live></span></p>'
+        +'<p>Reserved Prod Schedule: <span data-work-bed-plantings></span></p>'
+        +'<p>True Open Beds: <span data-work-bed-open></span></p></div>'
+        +'<p data-work-bed-unmapped></p><strong role="status" data-work-bed-verdict></strong>'
+        +'<button type="button" data-work-bed-notes disabled>Add Move to Notes</button></div></details>';
+}
+
+/** @param {object} row Selected inventory row. @param {number} index Display order. @returns {string} Project task form. */
+function renderBloomWorkCreateCard(row,index) {
+    const labelLayout = ' style="display:inline-flex;align-items:center;gap:.5rem;min-width:0"';
+    const tasks = Object.entries(bloomWorkTaskLabels).filter(([key])=>key!=='grade_best')
+        .map(([key,label])=>'<label'+labelLayout+'><input type="checkbox" name="'+key+'"> '+esc(label)+'</label>').join('');
+    return '<fieldset data-bloom-work-row="'+index+'" style="display:grid;min-width:0;gap:.75rem;padding:.75rem">'
+        +'<legend>'+esc(bloomWorkTitle(row))+'</legend><div style="display:flex;flex-wrap:wrap;gap:.65rem 1.25rem">'+tasks
+        +'<label'+labelLayout+'>Grade Best % <input name="grade_best" type="number" inputmode="numeric" min="1" max="100" step="1" style="width:4.5rem"></label></div>'
+        +bloomWorkBedPanel(index)+'<label>Project notes <textarea name="notes" maxlength="3000"></textarea></label></fieldset>';
 }

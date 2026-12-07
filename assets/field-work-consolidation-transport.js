@@ -25,6 +25,18 @@ async function readDriveBedAdvisor(parameters,signal) {
     return result;
 }
 
+/** @param {string} block Target block. @param {string} itemcode Source ItemCode.
+ * @param {string} contsize Source container size. @param {AbortSignal} signal Active read.
+ * @returns {Promise<object>} Same-farm stock and outstanding planting evidence for the exact block. */
+async function readBloomWorkBedSpace(block,itemcode,contsize,signal) {
+    const result = await readScopedConsolidation('read_bloom_work_bed_space_v1',
+        {p_block:block,p_itemcode:itemcode ?? null,p_contsize:contsize ?? null},signal);
+    if (result.block!==block || !Array.isArray(result.inventory) || !Array.isArray(result.plantings)) {
+        throw new Error('The bed-space response did not match the selected block.');
+    }
+    return result;
+}
+
 async function readScopedConsolidation(rpc,parameters,signal) {
     if (!canViewFieldWorkConsolidation()) throw new Error('Field Work Consolidation access is required.');
     const owner = getSupabaseReadIdentityScope();
