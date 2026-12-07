@@ -650,7 +650,7 @@
       rows.push(row);
     }
   }
-  async function fetchCompleteScheduleFarm(port, relation, farm, signal, cachedRevision) {
+  async function fetchCompleteScheduleFarm(port, relation, farm, signal, cachedRevision, retrySnapshotOnce = false) {
     const scope2 = port.readScope();
     const rows = [];
     const seen = /* @__PURE__ */ new Set();
@@ -659,7 +659,7 @@
       validateFarmScope(port, scope2, signal);
       const request = { action: "staging_schedule_read", relation, warehouseid: farm, offset, full_list: true, farm_snapshot: true };
       if (offset === 0 && /^[0-9a-f]{32}$/.test(cachedRevision)) request.if_revision = cachedRevision;
-      const page = await port.postAppFunction(request, { signal, cache: "no-store", referrerPolicy: "no-referrer", includeSession: false });
+      const page = await port.postAppFunction(request, { signal, retrySnapshotOnce, cache: "no-store", referrerPolicy: "no-referrer", includeSession: false });
       validateFarmScope(port, scope2, signal);
       if (page?.ok !== true || page.farm !== farm || !/^[0-9a-f]{32}$/.test(page.revision)) throw invalidFarmSchedule();
       if (page.unchanged === true && offset === 0 && request.if_revision === page.revision) return { unchanged: true, revision: page.revision };
@@ -1310,7 +1310,7 @@
   async function refreshFarmSnapshot(port, farm, scope2, entry, flight, { signal }) {
     const previous = entry.snapshot;
     try {
-      const snapshot = await fetchCompleteScheduleFarm(port, DIVISIONS[farm], farm, signal);
+      const snapshot = await fetchCompleteScheduleFarm(port, DIVISIONS[farm], farm, signal, void 0, true);
       if (requireFarmScope(port, farm, signal) !== scope2) throw new Error("The active staging access scope changed.");
       if (entry.flight !== flight || entry.snapshot !== previous) return entry.snapshot ?? snapshot;
       entry.snapshot = snapshot;
@@ -1333,7 +1333,7 @@
     const scope2 = requireFarmScope(port, farm, signal);
     const entry = retainFarmEntry(JSON.stringify([scope2, farm]));
     const snapshotPort = port.snapshotRead || port;
-    if (snapshotPort.scheduleStore) return readDurableSchedule({ port: snapshotPort, farm, scope: scope2, signal, key: "schedule-v109:" + scope2, fetchPages: (activePort, activeFarm, activeSignal, revision) => fetchCompleteScheduleFarm(activePort, DIVISIONS[activeFarm], activeFarm, activeSignal, revision) }, entry, options);
+    if (snapshotPort.scheduleStore) return readDurableSchedule({ port: snapshotPort, farm, scope: scope2, signal, key: "schedule-v109:" + scope2, fetchPages: (activePort, activeFarm, activeSignal, revision) => fetchCompleteScheduleFarm(activePort, DIVISIONS[activeFarm], activeFarm, activeSignal, revision, true) }, entry, options);
     if (!refresh3 && entry.snapshot && Date.now() < entry.freshUntil) return { ...entry.snapshot, source: "cache" };
     if (entry.flight?.port === port && entry.flight.signal === signal && !signal?.aborted) return entry.flight.promise;
     const flight = { port, signal };

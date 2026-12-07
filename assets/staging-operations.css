@@ -94,7 +94,7 @@ body.current-view-managers:has(#manager-production-schedule-root .schedule-funne
 .schedule-funnel-launcher {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: minmax(0, 1fr);
+  grid-auto-rows: minmax(44px, 1fr);
   flex: 1 1 auto;
   width: 100%;
   gap: .4rem;
@@ -106,9 +106,15 @@ body.current-view-managers:has(#manager-production-schedule-root .schedule-funne
   gap: .15rem;
   min-width: 0;
   text-align: start;
+  color: var(--bloom-ink);
   background: var(--surface-gradient,linear-gradient(150deg,#103220,#081c12));
   padding: .55rem .7rem;
   overflow-wrap: anywhere;
+}
+@media (hover: hover) and (pointer: fine) {
+  #manager-production-schedule-root .schedule-funnel-launcher .ui-action:hover {
+    transform: translateY(-1px);
+  }
 }
 .schedule-funnel-launcher small,
 .prod-upcoming-list > button small {
@@ -181,7 +187,8 @@ dialog.prod-schedule-permission-drawer {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #103220;
+  background: var(--bloom-card);
+  color: var(--bloom-ink);
   white-space: nowrap;
 }
 .prod-schedule-scroll td:last-child button {
@@ -253,7 +260,7 @@ dialog.prod-schedule-inline-editor {
   text-align: left;
 }
 .prod-schedule-breadcrumbs button + button:not([hidden])::before {
-  content: "\203a";
+  content: "\e2\20ac\ba";
   margin-inline-end: .4em;
   color: #84e2ab;
 }
@@ -1056,7 +1063,7 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
   gap: .65rem;
 }
 .production-prop [data-prop-steps]:not([hidden]) {
-  grid-auto-rows: minmax(0, 1fr);
+  grid-auto-rows: minmax(5.25rem, 1fr);
   min-height: calc(100dvh - 190px);
 }
 .production-prop [data-prop-steps] > button {

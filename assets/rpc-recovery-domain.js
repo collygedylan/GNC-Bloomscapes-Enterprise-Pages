@@ -22,8 +22,8 @@ async function waitForOperationalRetry(delay, signal) {
 }
 
 /** @param {Function} send One RPC attempt. @param {object} options Scope and retry policy. @returns {Promise<object>} Final attempt result. */
-async function retryOperationalRpc(send, {safe, current, signal, wait = waitForOperationalRetry, random = Math.random}) {
-    return runOperationalRpcRetry(send, {safe,current,signal,wait,random,isTransient:isOperationalTransientError});
+async function retryOperationalRpc(send, {safe, current, signal, wait = waitForOperationalRetry, random = Math.random, singleRetry = false}) {
+    return runOperationalRpcRetry(send, {safe,current,signal,wait,random,singleRetry,isTransient:isOperationalTransientError});
 }
 
 /** @param {string} url REST endpoint. @param {object} options Request options. @param {Function} send One transport attempt. @param {Function} consumeResponse Optional custom response reader. @returns {Promise<Response>} Scoped read result. */

@@ -5,8 +5,8 @@
     {
       "file": "transformers.min.js",
       "url": "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js",
-      "sha256": "qlACtw54l5jaJj9fmcYr0+j80MEZJYpJPEDBgGSDZfo=",
-      "bytes": 888173
+      "sha256": "Ynqg6/r73QG86GJR80sIMxy++1n7nLstJiDT2ryBc6U=",
+      "bytes": 888182
     },
     {
       "file": "ort-wasm-simd-threaded.jsep.mjs",

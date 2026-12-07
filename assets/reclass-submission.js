@@ -299,7 +299,7 @@ function handleArgosReclassV3ProposalInput(input = null) {
     proposal[field] = value;
     if (action === 'sheared' && field === 'quantity') {
         const preview = card && card.querySelector('[data-sheared-request-preview="true"]');
-        if (preview) preview.textContent = value.trim() ? `${value.trim()}-->#` : 'â€”';
+        if (preview) preview.textContent = value.trim() ? `${value.trim()}-->#` : '—';
     }
     if (field === 'reason' && RECLASS_ACTION_WORKFLOW_V3_HOLD_ACTIONS.includes(action)) {
         document.querySelectorAll('[data-reclass-v3-proposal-field="reason"]').forEach((other) => {
