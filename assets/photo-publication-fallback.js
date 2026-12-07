@@ -67,9 +67,10 @@ async function postAppFunctionJson(url, body, options = {}) {
     const bridgeOwner = command.action === 'native_session_bridge' ? getNativeSessionBridgeRequestOwner() : '';
     const owner = bridgeOwner ? null : getSupabaseReadIdentityScope();
     const epoch = nativeAuthRecoveryEpoch;
+    const snapshot = options.retrySnapshotOnce === true && command.action === 'staging_schedule_read' && command.farm_snapshot === true;
+    const attemptOptions = snapshot ? {...options, snapshotAttempt:true, timeoutMs:options.timeoutMs ?? 32000} : options;
     try {
-        const snapshot = options.retrySnapshotOnce === true && command.action === 'staging_schedule_read' && command.farm_snapshot === true;
-        const result = await retryOperationalRpc(async () => ({ok:true,value:await postAppFunctionAttempt(url,command,options)}), {
+        const result = await retryOperationalRpc(async () => ({ok:true,value:await postAppFunctionAttempt(url,command,attemptOptions)}), {
             safe:snapshot || isRecoverableOperationalRead(command), singleRetry:snapshot, signal:options.signal,
             current:() => epoch === nativeAuthRecoveryEpoch && (bridgeOwner
                 ? bridgeOwner === getNativeSessionBridgeRequestOwner() : owner === getSupabaseReadIdentityScope())
@@ -79,7 +80,9 @@ async function postAppFunctionJson(url, body, options = {}) {
         if (isBloomscapesPhotoAction(command) && owner === getSupabaseReadIdentityScope() && epoch === nativeAuthRecoveryEpoch && !options.signal?.aborted) {
             return {ok:true,data:await sendBloomscapesPhotoCommand(command.action,command,options)};
         }
-        if (error.status) reportAppFunctionFailure(String(command?.action || ''),command,{status:error.status},error.code || '');
+        if (error.status || snapshot && error.code === 'TRANSPORT_TIMEOUT' && !options.signal?.aborted) {
+            reportAppFunctionFailure(String(command?.action || ''),command,{status:error.status || 0},error.code || '');
+        }
         throw error;
     }
 }

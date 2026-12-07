@@ -260,7 +260,7 @@ dialog.prod-schedule-inline-editor {
   text-align: left;
 }
 .prod-schedule-breadcrumbs button + button:not([hidden])::before {
-  content: "\e2\20ac\ba";
+  content: "\203a";
   margin-inline-end: .4em;
   color: #84e2ab;
 }

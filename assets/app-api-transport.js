@@ -193,7 +193,7 @@ function reportAppFunctionFailure(action, body, response, responseCode) {
         || [409,423].includes(response.status) && /SOURCE_CHANGED|REVISION_CHANGED|REFRESH|NOT_READY/.test(responseCode);
     const reconciling = action === 'request_work' && body.operation === 'save' && response.status === 409;
     if (!action.startsWith('watchdog_') && !preLogin && !reconciling) window.GncRuntimeWatchdog?.observeError?.(action,responseCode + ' HTTP ' + response.status,false,'RPC_FAILURE');
-    if (!action.startsWith('watchdog_') && !preLogin && !policy && !reconciling) window.GncRuntimeWatchdog?.record('APP_API_FAILURE', {severity:response.status >= 500 ? 'high' : 'medium',error_message:'action=' + action + ' HTTP=' + response.status,suspected_functions:[action]});
+    if (response.status && !action.startsWith('watchdog_') && !preLogin && !policy && !reconciling) window.GncRuntimeWatchdog?.record('APP_API_FAILURE', {severity:response.status >= 500 ? 'high' : 'medium',error_message:'action=' + action + ' HTTP=' + response.status,suspected_functions:[action]});
 }
 function createAppFunctionError(message, response, payload, responseCode, options) {
     const error = new Error(message);
@@ -282,7 +282,7 @@ function buildAppFunctionFetchRequest(body, options, headers, detached) {
         cache: 'no-store',
         signal: detached ? undefined : options.signal,
         keepalive: options.keepalive === true,
-        recoverableRpcAttempt:options.preferenceAttempt === true
+        recoverableRpcAttempt:options.preferenceAttempt === true || options.snapshotAttempt === true
     };
 }
 async function postAppFunctionAttempt(url, body, options = {}) {
