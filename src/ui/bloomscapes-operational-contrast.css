@@ -1,0 +1,97 @@
+html body[data-theme] #app-wrapper #view-av .app-av-catalog-card {
+  background: var(--bloom-card) !important;
+}
+
+html body[data-theme] #app-wrapper #view-av .app-av-catalog-card :is(.app-av-catalog-title, .app-av-catalog-size, .app-card-qty-value) {
+  color: var(--bloom-ink) !important;
+}
+
+html body[data-theme] #app-wrapper #view-av .app-av-catalog-card :is(
+  .app-av-catalog-code, .app-av-catalog-meta, .app-av-catalog-meta > span, .app-card-qty-label
+) {
+  color: var(--bloom-secondary) !important;
+}
+
+html body[data-theme] #app-wrapper #view-av .app-av-catalog-card .app-card-qty-chip {
+  background: var(--bloom-pill) !important;
+}
+
+html body[data-theme] #app-wrapper #smart-moves-intelligence-panel .sales-intelligence-impact {
+  background: var(--bloom-pill) !important;
+}
+
+html body[data-theme] #app-wrapper #smart-moves-intelligence-panel .sales-intelligence-impact strong {
+  color: var(--bloom-ink) !important;
+}
+
+html body[data-theme] #app-wrapper #smart-moves-intelligence-panel :is(
+  .sales-intelligence-impact span, .sales-intelligence-impact small, .sales-intelligence-card-head p,
+  .sales-intelligence-summary, .sales-intelligence-customer
+) {
+  color: var(--bloom-secondary) !important;
+}
+
+html body[data-theme] #app-wrapper [data-field-work-consolidation] [data-consolidation-options] button > span {
+  color: var(--bloom-ink) !important;
+}
+
+html body[data-theme] #app-wrapper [data-field-work-consolidation] [data-consolidation-options] button > small {
+  background: var(--bloom-pill) !important;
+  color: var(--bloom-secondary) !important;
+}
+
+@media (max-width: 599px) {
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card-identity {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+    gap: 4px;
+  }
+
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card-badges {
+    max-inline-size: 132px;
+  }
+}
+
+html body:is([data-theme="light"],[data-ops-theme="light"]) #app-wrapper :is(#drive-content .drill-item,#drive-content .drive-card,[data-consolidation-options] button) {
+  background: #f5faf6 !important;
+  color: #071d12 !important;
+}
+html body:is([data-theme="light"],[data-ops-theme="light"]) #app-wrapper :is(#drive-content .drill-item,#drive-content .drive-card,[data-consolidation-options] button) :is(span,small,strong,h3,h4,.drill-title,.app-drive-card-title) {
+  color: #071d12 !important;
+}
+html body[data-theme] #app-wrapper :is(#view-disease-pest,#view-lab) :is(.photo-ai-list,.photo-ai-group,.photo-ai-group-button) {
+  box-sizing: border-box !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  margin-inline: 0 !important;
+  overflow-x: clip;
+}
+@media (max-width: 599px) {
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-grid {
+    grid-template-columns: 60px minmax(0,1fr) !important;
+    gap: 1px 4px !important;
+  }
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card :is(.app-drive-card-header,.app-drive-card-details,.app-drive-card-quantity-band) {
+    gap: 1px !important;
+    padding-block: 0 !important;
+  }
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-photo {
+    min-height: 0 !important;
+    max-height: 64px;
+  }
+}
+
+@media (max-width: 599px) {
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-card-qty-row {
+    padding-block: 0 !important;
+    row-gap: 2px !important;
+  }
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .bloom-load-summary {
+    padding-block: 1px !important;
+  }
+}
+
+html body[data-theme="light"] #app-wrapper #view-drive #drive-content .drive-card > div > div:first-child {
+  color: #071d12 !important;
+}

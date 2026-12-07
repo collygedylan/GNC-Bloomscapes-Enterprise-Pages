@@ -68,20 +68,15 @@ html body #app-wrapper #view-request #request-filter-toolbar[data-toolbar-single
 html body #app-wrapper #request-filter-toolbar [hidden]{display:none!important;}
 html body #app-wrapper #global-header-search-row #bloomscapes-farm-selector{border-radius:999px!important;}
 
-html body #app-wrapper #main-scroll-area:has(:is(#view-docks,#view-request):not(.hidden)),
 html body #app-wrapper #main-scroll-area:has(#view-wrapper > :not(.hidden) [data-ph-pull-work]) {
   flex:1 1 auto; min-height:0; overflow-y:auto!important; -webkit-overflow-scrolling:touch;
   padding-bottom:calc(88px + env(safe-area-inset-bottom, 0px))!important;
 }
-html body #app-wrapper #main-scroll-area #view-wrapper:has(> :is(#view-docks,#view-request):not(.hidden), > :not(.hidden) [data-ph-pull-work]),
-html body #app-wrapper #main-scroll-area #view-wrapper > :is(#view-docks,#view-request,[id^="view-"]:has([data-ph-pull-work])):not(.hidden) {
+html body #app-wrapper #main-scroll-area #view-wrapper:has(> :not(.hidden) [data-ph-pull-work]),
+html body #app-wrapper #main-scroll-area #view-wrapper > [id^="view-"]:has([data-ph-pull-work]):not(.hidden) {
   flex:1 0 auto!important; height:auto!important; min-height:0!important; max-height:none!important;
   overflow-x:clip!important; overflow-y:visible!important;
 }
-html body #app-wrapper :is(#docks-content,#request-content) {
-  min-height:0; max-height:none; overflow-x:clip; overflow-y:visible;
-}
-
 html body #app-wrapper #view-docks > .freeze-panel {
   display:block; background:transparent; padding:0;
 }
@@ -90,16 +85,16 @@ html body #app-wrapper #view-docks > .freeze-panel {
 #view-docks [data-dock-pipeline-selector] select {width:auto; max-width:100%; margin:0}
 #view-docks .bloomscapes-dock-crumb {
   display:table; max-width:100%; width:auto!important; margin:4px 0 10px!important; padding:4px 10px;
-  background:#103220!important; color:#ecfdf5!important; border:1px solid #34765a; border-radius:999px;
+  background:var(--bloom-pill)!important; color:var(--bloom-pill-ink)!important; border:1px solid var(--bloom-border); border-radius:999px;
   font-size:11px; font-weight:750; text-transform:uppercase;
 }
 html body #app-wrapper #docks-content .bloomscapes-dock-card,
 html body #app-wrapper .bloomscapes-order-card {
-  min-width:0; background:linear-gradient(150deg,#103220,#081c12)!important;
-  color:#ecfdf5!important; border:1px solid #34765a!important; border-radius:12px;
+  min-width:0; background:var(--bloom-card)!important;
+  color:var(--bloom-ink)!important; border:1px solid #34765a!important; border-radius:12px;
 }
 .bloomscapes-dock-card > :is(.bloomscapes-dock-pills,.bloomscapes-dock-facts,.bloomscapes-dock-trip) {margin-top:6px}
-.bloomscapes-dock-heading, .bloomscapes-dock-pills, .bloomscapes-order-card-actions {
+.bloomscapes-dock-heading, .bloomscapes-dock-pills, .bloomscapes-order-card-actions, .bloomscapes-order-card-badges, .bloomscapes-order-card-identity {
   display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; min-width:0;
 }
 .bloomscapes-dock-heading {font-size:11px}
@@ -107,19 +102,149 @@ html body #app-wrapper .bloomscapes-order-card {
 .bloomscapes-dock-facts {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px}
 .bloomscapes-dock-team {grid-template-columns:repeat(3,minmax(0,1fr))}
 .bloomscapes-dock-fact, .bloomscapes-dock-pill {
-  padding:4px 7px; border:1px solid #34765a; background:#0b2719;
+  padding:4px 7px; border:1px solid #34765a; background:var(--bloom-pill);color:var(--bloom-pill-ink);
   font-size:10px; overflow-wrap:anywhere;
 }
 .bloomscapes-dock-fact {display:grid; gap:2px; border-radius:7px}
 .bloomscapes-dock-pill {display:inline-flex; flex-wrap:wrap; gap:4px; border-radius:999px}
-.bloomscapes-dock-trip {padding:7px; border:1px solid #34765a; border-radius:8px; background:#081c12}
+.bloomscapes-dock-trip {padding:7px; border:1px solid #34765a; border-radius:8px; background:var(--bloom-pill);color:var(--bloom-pill-ink)}
 .bloomscapes-dock-trip > * + * {margin-top:5px}
 .bloomscapes-dock-edit, .bloomscapes-order-card-actions > button {
   min-height:32px; border:1px solid #45876a; border-radius:8px; padding:4px 8px; font-size:11px;
 }
-.bloomscapes-dock-edit {width:100%; background:#123d2a}
+.bloomscapes-dock-edit {width:100%; background:var(--bloom-pill);color:var(--bloom-pill-ink)}
 .bloomscapes-order-card {padding:8px}
-.bloomscapes-order-card .app-drive-card-main {min-width:0}
-.bloomscapes-order-card [data-compact-order-strip], .bloomscapes-order-card-note {
-  padding:3px 0; font-size:11px; overflow-wrap:anywhere; color:#d5efdf;
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-grid {
+  flex: 1 1 0%; min-width: 0;
+  grid-template-columns: clamp(60px, 18vw, 96px) minmax(0, 1fr) !important;
+  grid-template-areas: "photo header" "actions actions" "details details" !important;
+  grid-auto-rows: auto !important; row-gap: 3px !important;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-header {
+  display: flex !important; flex-direction: column; align-items: stretch; gap: 4px;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card :is(.app-drive-card-title, [data-compact-order-strip], .app-drive-card-itemcode) {
+  min-width: 0; max-width: 100%; white-space: normal; word-break: normal; overflow-wrap: break-word;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-title {color:var(--bloom-ink)!important}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card :is([data-compact-order-strip], .app-drive-card-itemcode, .app-drive-card-title-size, .bloomscapes-order-card-note, .bloom-load-summary :is(small,strong,summary)) {
+  color:var(--bloom-secondary)!important;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card [data-compact-order-strip] {
+  padding:0; background:none!important; border:0!important; font-size:11px;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card-actions {
+  grid-area: actions; align-self: start;
+}
+@media (min-width: 600px) {
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-grid:has(.bloomscapes-order-card-actions) {
+    grid-template-columns: 96px minmax(0, 1fr) max-content !important;
+    grid-template-areas: "photo header actions" "details details details" !important;
+  }
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card-actions {
+    flex-direction: column; align-items: stretch;
+  }
+}
+html body[data-theme="dark"] #app-wrapper #view-docks #docks-content [data-docks-stop-card][data-planstart-tone],
+html body[data-theme="dark"] #app-wrapper #view-request #request-content .app-suspend-tag-compact-card[data-planstart-tone] {
+  background: var(--bloom-card) !important;
+  border-inline-start: 6px solid var(--suspend-tag-accent) !important;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card-actions > button {
+  background:var(--bloom-pill)!important; color:var(--bloom-pill-ink)!important;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card-badges span.card-eval-owner {
+  min-height: 0 !important; min-width: 0 !important; max-width: 100%; width: fit-content;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-details > .border-t {
+  margin-top: 0 !important; padding-top: 4px !important;
+}
+html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-details > .border-t > button {
+  min-height: 44px; padding-block: 2px;
+}
+
+html body[data-theme="light"] #app-wrapper #view-docks #docks-content button[onclick*="openDockItemMistakeModal"] {
+  background: #fff1f2 !important; color: #92252b !important;
+}
+@media (max-width: 599px) {
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card {
+    padding-block: 3px !important;
+  }
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .app-drive-card-details {
+    gap: 2px;
+  }
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .bloom-load-summary {
+    margin-block: 0;
+  }
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .bloom-load-summary:has(details:not([open])) {
+    display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: center; gap: 6px;
+  }
+  html body[data-theme] #app-wrapper #view-docks #docks-content .bloomscapes-order-card .bloom-load-summary details {
+    margin: 0;
+  }
+}
+html body[data-theme] #app-wrapper #request-content .app-suspend-tag-compact-card .app-drive-card-title {
+  color: var(--bloom-ink) !important;
+}
+html body[data-theme] #app-wrapper #request-content .app-suspend-tag-compact-card :is(.app-drive-card-title-size, .app-drive-card-itemcode, .app-suspend-tag-data-note) {
+  color: var(--bloom-secondary) !important;
+}
+
+html body[data-theme] #app-wrapper #request-content .app-suspend-tag-compact-card button:is([onclick*="chooseOrderEvaluationLocation"], [onclick*="reviewEvaluatedDrop"]) {
+  background: var(--bloom-pill) !important;
+  color: var(--bloom-pill-ink) !important;
+}
+
+@media screen {
+  #app-wrapper {
+    --operational-list-clearance: calc(var(--app-bottom-nav-offset, 76px) + env(safe-area-inset-bottom, 0px) + 20px);
+  }
+
+  /* Pinned collections keep the results element as their only vertical scroller. */
+  html body.agdata-pinned-results #app-wrapper .agdata-pinned-view .agdata-results-scroll,
+  html body:not(.agdata-pinned-results, .keyboard-open) #app-wrapper #main-scroll-area:has(
+    #view-production:not(.hidden), #view-managers:not(.hidden), #view-historical-requests:not(.hidden),
+    #view-docks:not(.hidden), #view-request:not(.hidden)
+  ):not(:has(#view-table-management:not(.hidden), .assigned-items-workspace)) {
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    scroll-padding-bottom: var(--operational-list-clearance);
+  }
+
+  /* The pinned shell already ends at the fixed navigation. Free-flow lists need their own reserve. */
+  html body:not(.agdata-pinned-results, .keyboard-open) #app-wrapper #main-scroll-area:has(
+    #view-production:not(.hidden), #view-managers:not(.hidden), #view-historical-requests:not(.hidden),
+    #view-docks:not(.hidden), #view-request:not(.hidden)
+  ):not(:has(#view-table-management:not(.hidden), .assigned-items-workspace)) {
+    padding-bottom: var(--operational-list-clearance) !important;
+  }
+
+  html body:not(.agdata-pinned-results) #app-wrapper #main-scroll-area #view-wrapper:has(> :is(#view-docks,#view-request):not(.hidden)),
+  html body:not(.agdata-pinned-results) #app-wrapper #main-scroll-area #view-wrapper > :is(#view-docks,#view-request):not(.hidden) {
+    flex: 1 0 auto !important; min-height: 0 !important; height: auto !important; max-height: none !important;
+    overflow-x: clip !important; overflow-y: visible !important;
+  }
+
+  html body.agdata-pinned-results #app-wrapper .agdata-pinned-view :is(.tm-scroll, .nursery-scroll).agdata-results-scroll {
+    touch-action: pan-x pan-y;
+  }
+
+  html body.agdata-pinned-results #app-wrapper #smart-moves-intelligence-panel.agdata-results-scroll > .sales-intelligence-shell {
+    max-height: none !important; overflow: visible !important;
+  }
+
+  html body.agdata-pinned-results #app-wrapper #docks-content.agdata-results-scroll {
+    overflow-x: hidden;
+  }
+
+  html body.current-view-managers #app-wrapper #manager-table-management-root :is(.tm-scroll, .nursery-scroll),
+  html body.current-view-managers #app-wrapper .assigned-items-workspace .assigned-items-scroll {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
+    scroll-padding-bottom: var(--operational-list-clearance);
+  }
 }

@@ -91,7 +91,7 @@ function preview(details, state, proposals, scope) {
 
 function rowMetrics(values) {
     const fields = [['OH',values.ptronhand],['REV',values.ptrreviewed || 0],['AVL',values.ptravailable],['PRI',values.priority]];
-    return fields.map(([label,value]) => '<span>' + label + ' ' + escapeValue(value === '' || value == null ? 'â€”' : value) + '</span>').join('');
+    return fields.map(([label,value]) => '<span>' + label + ' ' + escapeValue(value === '' || value == null ? '—' : value) + '</span>').join('');
 }
 
 gncReclassInquiryViewApi = Object.freeze({modalHeader, draftHeader, edit, worksheetBadge, emailPreview, preview, rowMetrics});
