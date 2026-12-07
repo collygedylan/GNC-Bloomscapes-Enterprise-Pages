@@ -1,9 +1,24 @@
 'use strict';
+const quietWatchdogEvents = [];
 function isHandledWatchdogEvent(event) {
   return event.event_type === 'OPERATIONAL_FAILURE' && event.sub_module === 'handled-runtime';
 }
 
+function quietWatchdogLifecycle(error, operation, online) {
+  const scope = typeof operation === 'string' ? operation : operation?.action;
+  const status = error?.status ?? operation?.httpStatus;
+  const push = scope === 'walkie_push_enrollment' || scope === 'subscribeCurrentDeviceForPush';
+  const reason = error?.name === 'AbortError' || error?.code === 'ABORT_ERR' ? 'aborted'
+    : online === false && (status === 0 || status === '0') ? 'offline'
+    : push && (error?.name === 'NotSupportedError' || error?.code === 'PUSH_UNSUPPORTED') ? 'push-unavailable' : '';
+  if (!reason) return false;
+  quietWatchdogEvents.push({reason, timestamp: Date.now()});
+  if (quietWatchdogEvents.length > 32) quietWatchdogEvents.shift();
+  return true;
+}
+
 function routeWatchdogCapture(context, error, operation, handledCodes, sourceLocation, captureOperation) {
+  if (quietWatchdogLifecycle(error,operation,context.document.defaultView?.navigator.onLine)) return false;
   if (operation !== 'runtime-operation' || !handledCodes.has(error?.code)) {
     return captureOperation(context, error, operation);
   }
@@ -72,5 +87,5 @@ function restoreWatchdogDiagnostic(event) {
 }
 
 window.GncWatchdogLocalDiagnostics = Object.freeze({
-  isHandledWatchdogEvent,routeWatchdogCapture,runtimeWatchdogDiagnostic,restoreWatchdogDiagnostic
+  isHandledWatchdogEvent,routeWatchdogCapture,runtimeWatchdogDiagnostic,restoreWatchdogDiagnostic,quietWatchdogLifecycle
 });

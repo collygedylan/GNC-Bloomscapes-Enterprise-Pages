@@ -1378,6 +1378,14 @@
     }
     return receipt;
   }
+  async function reactivateScheduleShift(call, port, farm, line, options) {
+    const scope2 = requireFarmScope(port, farm, options?.signal);
+    const receipt = await call({ p_command: "reactivate_shift", p_farm: farm, p_line: line }, options);
+    if (scope2 !== requireFarmScope(port, farm) || receipt?.farm !== farm || receipt.line !== line || !Number.isInteger(receipt.reactivated_sources) || receipt.reactivated_sources < 0) {
+      throw new Error("Shift reactivation receipt did not match the requested line.");
+    }
+    return receipt;
+  }
   function retainConfirmedAssignments(port, args, receipt) {
     const entry = farmSnapshots.get(JSON.stringify([port.readScope(), args.p_farm]));
     if (!entry?.snapshot) return;
@@ -1459,6 +1467,7 @@
     );
     return Object.freeze({
       executePlanting: executePlanting.bind(null, planting, port),
+      reactivateShift: reactivateScheduleShift.bind(null, planting, port),
       readSchedule: readDivisionSchedule.bind(null, port),
       readFullFarmSchedule: readFullFarmSchedule.bind(null, port),
       updateFullFarmSchedule: updateFullFarmSchedule.bind(null, port),
@@ -3312,10 +3321,16 @@
       void loadTablePages(state);
     } else cancelListHydration(state.body);
   }
-  function mountProdScheduleAssociatedTables(root, context) {
+  function mountProdScheduleAssociatedTables(root, context, { selected, select }) {
     const resources = context.resources.filter(({ id }) => Object.hasOwn(headings, id) && context.levels[id] !== "HIDDEN" && (context.farm === 40 || !ncTables.has(id)));
     if (!resources.length) {
       appendProdScheduleElement(root, "p", "No associated tables are available for this farm.");
+      return null;
+    }
+    const resource = resources.find((candidate) => candidate.id === selected);
+    if (!resource) {
+      const grid = funnelLauncher(root);
+      for (const choice of resources) scheduleButton(grid, choice.label).onclick = () => select(choice.id);
       return null;
     }
     const state = { root, context, active: true, selection: 0 };
@@ -3329,11 +3344,15 @@
     state.retry.onclick = () => {
       void loadTablePages(state);
     };
-    selectTable(state, resources[0]);
+    root.querySelector("select").value = resource.id;
+    selectTable(state, resource);
     return { setActive: (active) => setTableActive(state, active) };
   }
 
   // src/views/prod-schedule-crew-stage-board.js
+  var cardNumber = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  var cardPrice = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+  var measured2 = (value, format) => value != null && Number.isFinite(Number(value)) ? format.format(value) : "Unverified";
   var unknown = (value) => value == null || value === "" ? "Unverified" : String(value);
   var shift = (row) => ["S", "SS"].includes(row.plantingType);
   var target = (row) => unknown(row.raw.target_itemcode || row.raw.itemcode) + " (" + unknown(row.raw.target_contsize || row.shiftTo) + ")";
@@ -3368,9 +3387,9 @@
       "Planted / Shifted": r.planted_qty ?? 0,
       Remaining: r.remaining_qty ?? Math.max(0, row.units - (r.planted_qty ?? 0)),
       "Drive Mode On Hand": unknown(r.drive_on_hand),
-      Beds: unknown(row.beds),
-      CPB: unknown(row.cpb),
-      "Unit $": unknown(r.unit_list_price)
+      Beds: measured2(row.beds, cardNumber),
+      CPB: measured2(row.cpb, cardNumber),
+      "Unit $": measured2(r.unit_list_price, cardPrice)
     };
   }
   function exportScheduleRows(rows, doc) {
@@ -3404,7 +3423,7 @@
     select.required = true;
     appendProdScheduleElement(select, "option", "Select source lot").value = "";
     for (const lot of r.shift_from_locations || []) {
-      if (lot.ptronhand > 0 && lot.unique_id) appendProdScheduleElement(select, "option", [lot.locationcode, lot.lotcode, lot.ptronhand].join(" \xB7 ")).value = lot.unique_id;
+      if (lot.ptronhand > 0 && lot.unique_id && lot.locationcode !== r.target_location_code) appendProdScheduleElement(select, "option", [lot.locationcode, lot.lotcode, lot.ptronhand].join(" \xB7 ")).value = lot.unique_id;
     }
   }
   function mountDailyForm(host, row, ctx, hauling) {
@@ -3412,6 +3431,7 @@
     const qty = scheduleInput(form, hauling ? "Hauled quantity" : "Cuttings taken", "number", "", true);
     qty.name = "qty";
     qty.min = qty.step = "1";
+    if (hauling) qty.max = String(remainingShiftHaul(row.raw));
     scheduleInput(form, hauling ? "Haul date" : "Harvest date", "date", localPlantingDay(), true).name = "day";
     if (hauling) sourceOptions(form, row.raw);
     else scheduleInput(form, "Mother block note", "text", "").name = "note";
@@ -3429,19 +3449,48 @@
       save.disabled = true;
       try {
         await ctx.schedule.executePlanting({ ...args, p_client_op_id: pending.id });
-        if (ctx.current()) ctx.crewRecorded(row.raw);
+        if (ctx.current()) ctx.crewRecorded();
       } catch (error) {
         status.textContent = error.message;
         save.disabled = false;
       }
     };
   }
+  function remainingShiftHaul(row) {
+    return Math.max(0, (row.remaining_qty ?? row.sched_planned_qty ?? 0) - (row.staged_on_block_qty ?? 0));
+  }
+  function matchesShiftStage(row, role, manager) {
+    if (row.planting_complete || row.archived_completed || !row.target_location_code) return false;
+    if (role === "Shift Hauling Crew") return remainingShiftHaul(row) > 0;
+    const ownCrew = ["danny_fountain", "rhett_davis"].includes(manager);
+    return row.staged_on_block_qty > 0 && (!ownCrew || row.shift_crew_manager === manager);
+  }
+  function mountArchivedShiftCard(host, row, ctx) {
+    const card = appendProdScheduleElement(host, "article");
+    appendProdScheduleElement(card, "strong", [row.commonName, row.id, row.raw.target_location_code].filter(Boolean).join(" \xB7 "));
+    if (!ctx.canReactivateShift) return card;
+    const reactivate = scheduleButton(card, "Reactivate Shift Line");
+    const status = appendProdScheduleElement(card, "p");
+    status.setAttribute("role", "status");
+    reactivate.onclick = async () => {
+      if (!ctx.current() || reactivate.disabled) return;
+      reactivate.disabled = true;
+      try {
+        await ctx.schedule.reactivateShift(ctx.farm, row.id, { signal: ctx.signal });
+        if (ctx.current()) ctx.crewRecorded();
+      } catch (error) {
+        status.textContent = error.message;
+        reactivate.disabled = false;
+      }
+    };
+    return card;
+  }
   function crewActions(card, row, role, ctx) {
     if (ctx.level !== "FULL_EDIT" || row.raw.planting_complete) return;
     const actions = [];
     if (row.plantingType === "LD" && role !== "LD Planting Crew") actions.push("+ Cuttings");
-    if (shift(row) && role !== "Shifting Crew") actions.push("+ Haul");
-    if (shift(row) && role !== "Shift Hauling Crew") actions.push("+ Shift");
+    if (shift(row) && role !== "Shifting Crew" && remainingShiftHaul(row.raw) > 0) actions.push("+ Haul");
+    if (shift(row) && role !== "Shift Hauling Crew" && row.raw.staged_on_block_qty > 0) actions.push("+ Shift");
     if (["LD", "BR"].includes(row.plantingType) && role !== "Cuttings Crew") actions.push("+ Plant");
     if (!actions.length) return;
     const controls = appendProdScheduleElement(card, "div");
@@ -3472,7 +3521,12 @@
     appendProdScheduleElement(info, "span", "PGC: " + f.PGC + " \xB7 Owner: " + f.Owner + " \xB7 Grower: " + f.Grower + " \xB7 Plt Grp / Area Mgmt: " + f["Plt Grp / Area Mgmt"]);
     appendProdScheduleElement(info, "strong", f.Routing);
     appendProdScheduleElement(info, "span", "PLANT AT LOCATIONCODE: " + f["Plant At LocationCode"] + " \xB7 LotCode: " + f.LotCode + " \xB7 Target Date: " + f["Target Date"]);
-    appendProdScheduleElement(info, "span", ["Cuttings", "Hauled", "Planted / Shifted", "Remaining", "Drive Mode On Hand"].map((k) => k + ": " + f[k]).join(" \xB7 "));
+    const counts = ["Hauled", "Planted / Shifted", "Remaining", "Drive Mode On Hand"];
+    if (row.plantingType === "LD") counts.unshift("Cuttings");
+    appendProdScheduleElement(info, "span", counts.map((k) => k + ": " + f[k]).join(" \xB7 "));
+    if (shift(row) && row.raw.staged_on_block_qty > 0) {
+      appendProdScheduleElement(info, "strong", "READY TO SHIFT \xB7 Staged on Block (Already Hauled): " + row.raw.staged_on_block_qty);
+    }
     appendProdScheduleElement(info, "span", "Beds / CPB: " + f.Beds + " / " + f.CPB + " \xB7 Unit $: " + f["Unit $"]);
   }
 
@@ -3799,7 +3853,8 @@
   }
 
   // src/views/prod-schedule-farm-grid.js
-  var number2 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+  var number2 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  var archiveView = "Archived Shifts";
   var roleTypes = {
     "Cuttings Crew": ["LD"],
     "LD Planting Crew": ["LD"],
@@ -3827,13 +3882,14 @@
   }
   function types(s) {
     const grid = funnelLauncher(open(s, "Select Planting Type"));
-    const counts = plantingTypeCounts(s.rows);
+    const counts = plantingTypeCounts(s.rows.filter((row) => !row.raw.archived_completed));
     for (const [type, label] of Object.entries(plantingNames)) {
       const value = counts.get(type);
       const b = scheduleButton(grid, label);
       appendProdScheduleElement(b, "small", number2.format(value.lines) + " rows \xB7 " + number2.format(value.beds) + " beds" + (value.unknownBeds ? " + unmeasured" : ""));
       b.onclick = () => go(s, { type });
     }
+    scheduleButton(grid, archiveView).onclick = () => go(s, { type: "ALL", role: archiveView });
     scheduleButton(grid, "16 Associated Tables").onclick = () => go(s, { tables: true });
   }
   function roles(s, rows) {
@@ -3851,7 +3907,9 @@
   function workspaceRows(s, rows) {
     const { role, group, size } = s.route;
     const permitted = roleTypes[role];
-    let found = permitted ? rows.filter((row) => permitted.includes(row.plantingType)) : rows;
+    let found = rows.filter((row) => Boolean(row.raw.archived_completed) === (role === archiveView));
+    if (permitted) found = found.filter((row) => permitted.includes(row.plantingType));
+    if (role === "Shifting Crew" || role === "Shift Hauling Crew") found = found.filter((row) => matchesShiftStage(row.raw, role, s.ctx.crewManager));
     if (role === "Schedule") return found.filter((row) => !row.raw.target_location_code);
     if (role === "Block / LocationCode") found = found.filter((row) => row.raw.target_location_code && (!group || row.raw.target_location_code === group));
     if (role === "Common Name" && group) found = found.filter((row) => row.commonName === group && (!size || groupValue(row, "size") === size));
@@ -3876,6 +3934,10 @@
     }
     if (role === "Common Name" && !size) return groupList(s, rows, group ? "size" : "common");
     if (role === "Block / LocationCode" && !group) return groupList(s, rows, "location");
+    if (role === archiveView) {
+      s.window = mountProdScheduleVirtualScroller(s.list, rows, (host, row) => mountArchivedShiftCard(host, row, s.ctx), 94);
+      return;
+    }
     s.window = mountProdScheduleVirtualScroller(s.list, rows, (parent, row) => mountRoutingCard(parent, row, role, s.ctx, (card) => {
       scheduleSourceControls(card, row.raw, s.ctx.recording);
       if (role === "Schedule") mountPlacement(card, row, s.ctx);
@@ -3898,11 +3960,16 @@
     s.tables?.setActive(false);
     s.tables = null;
     if (s.route.tables) {
-      s.tables = mountProdScheduleAssociatedTables(open(s, "16 Associated Tables"), s.ctx);
+      s.tables = mountProdScheduleAssociatedTables(
+        open(s, "16 Associated Tables"),
+        s.ctx,
+        { selected: s.route.tableId, select: (tableId) => go(s, { tableId }) }
+      );
       return;
     }
     if (!s.route.type) return types(s);
-    const rows = s.route.type === "ALL" ? s.rows : s.rows.filter((row) => row.plantingType === s.route.type);
+    const scoped = s.rows.filter((row) => Boolean(row.raw.archived_completed) === (s.route.role === archiveView));
+    const rows = s.route.type === "ALL" ? scoped : scoped.filter((row) => row.plantingType === s.route.type);
     if (!s.route.role) return roles(s, rows);
     worklist(s, rows);
   }
@@ -3972,21 +4039,9 @@
     const recording = { ...s.ctx.recording, level: "VIEW_ONLY" };
     openProdScheduleRowEditor(tr, { ...s.ctx, recording, groupFor, confirmed: confirmed2, savePlantingType: savePlantingType2 }, row.raw, groupFor());
   }
-  async function refreshLine(s, raw) {
-    if (!s.ctx.current()) return;
-    const result = await s.ctx.schedule.readSchedule(s.ctx.farm, { schedLineId: raw.sched_line_id, signal: s.ctx.signal });
-    if (!s.ctx.current()) return;
-    const saved = result.rows.find((r) => r.warehouseid === raw.warehouseid && r.schedule_row_id === raw.schedule_row_id && r.sched_line_id === raw.sched_line_id);
-    if (!saved) throw Error("The recorded schedule line could not be refreshed.");
-    Object.assign(raw, saved);
-    const info = s.list?.querySelector('[data-ps-line="' + CSS.escape(raw.sched_line_id) + '"] .schedule-routing-fields');
-    if (info) paintRoutingFields(info, normalizeProdScheduleDrillRow(raw));
-  }
-  function afterCrewReceipt(s, raw) {
+  function afterCrewReceipt(s) {
     paint(s);
-    void refreshLine(s, raw).catch((error) => {
-      if (s.ctx.current()) appendProdScheduleElement(s.frame.root, "p", error.message).setAttribute("role", "status");
-    });
+    void load(s, true);
   }
   function createCommands(s, context) {
     return {
@@ -3994,7 +4049,7 @@
       signal: s.controller.signal,
       rows: () => s.rows,
       current: () => !s.controller.signal.aborted && context.current(),
-      crewRecorded: (raw) => afterCrewReceipt(s, raw),
+      crewRecorded: () => afterCrewReceipt(s),
       edit: (parent, row) => edit(s, parent, row),
       cascade: () => load(s, true),
       assigned: (row, receipt) => {
@@ -4014,7 +4069,7 @@
       progress: (row, qty) => paintPlantingProgress(s.frame.root, row, qty),
       confirm: (row, receipt) => {
         Object.assign(row, plantingRollup(receipt));
-        afterCrewReceipt(s, row);
+        afterCrewReceipt(s);
       },
       setSource: async (row, fields4) => {
         const receipt = await s.ctx.schedule.executePlanting({
@@ -4059,12 +4114,15 @@
     shell.farm = farm;
     const current2 = () => shell.current() && shell.farm === farm && (!shell.native || getBloomscapesFarm() === farm.label);
     const transport = createProdScheduleWorkspaceApi(shell.port, farm.id, current2);
+    const preview3 = shell.port.preview;
     const context = {
       ...transport,
       current: current2,
       farm: farm.id,
       farmLabel: farm.label,
-      level: farm.levels.schedule,
+      level: preview3 ? "VIEW_ONLY" : farm.levels.schedule,
+      crewManager: preview3 || shell.port.username,
+      canReactivateShift: !preview3 && shell.port.username === "dylan_collyge",
       levels: farm.levels,
       resources: shell.matrix.resources.slice(1),
       schedule: createProdScheduleApi(transport.port)
@@ -4095,7 +4153,7 @@
     if (!matrix || !shell.current()) return;
     const before = shell.matrix;
     shell.matrix = matrix;
-    shell.farms = allowedFarms(matrix);
+    shell.farms = allowedFarms(matrix).filter((farm2) => !shell.port.preview || farm2.id === 10);
     shell.status.textContent = "";
     const selected = shell.farms.find((farm2) => farm2.id === shell.farm?.id);
     if (selected && JSON.stringify(selected.levels) === JSON.stringify(shell.farm.levels) && JSON.stringify(before) === JSON.stringify(matrix)) return;
@@ -4138,7 +4196,7 @@
   function mountManagersProdScheduleShell(host, port) {
     if (!host) return;
     const previous = mounts.get(host);
-    if (port.active() && previous?.port.owner === port.owner && previous.port.farm === port.farm && previous.port.username === port.username && previous.current()) {
+    if (port.active() && previous?.port.owner === port.owner && previous.port.farm === port.farm && previous.port.username === port.username && previous.port.preview === port.preview && previous.current()) {
       permissions(previous, cachedProdSchedulePermissions(port));
       return;
     }
@@ -4294,11 +4352,14 @@
   function managerProdSchedulePort() {
     const owner = getSupabaseReadIdentityScope();
     const username = currentUser;
-    const active = () => Boolean(owner && nativeAuthSessionActive && !borrowedHelpPreview() && owner === getSupabaseReadIdentityScope() && username === currentUser);
+    const preview3 = borrowedHelpPreview()?.username || "";
+    const farm = getBloomscapesFarm();
+    const active = () => Boolean(owner && nativeAuthSessionActive && owner === getSupabaseReadIdentityScope() && username === currentUser && preview3 === (borrowedHelpPreview()?.username || "") && (!borrowedHelpPreview() || farm === "10-PH" && ["danny_fountain", "rhett_davis"].includes(preview3)));
     return {
       owner,
       username,
-      farm: getBloomscapesFarm(),
+      preview: preview3,
+      farm,
       active,
       send: (body, options) => postAppFunctionJson(APP_API_FUNCTION_URL, body, { ...options, timeoutMs: 15e3, label: "Production Schedule" })
     };
@@ -5363,29 +5424,39 @@
     ["Sub for Itemcode", "sub_from_itemcode"],
     ["Mother Blocks", "mother_source_blocks"]
   ];
-  function wrapKeyerText(value, width = 82) {
+  function wrapKeyerText(value, width = 57) {
     const words = ascii(value).match(new RegExp(".{1," + width + "}(?:\\s+|$)|.{1," + width + "}", "g")) ?? [""];
     return words.map((word) => word.trim());
   }
+  function keyerVectorText(text3, x, y, size) {
+    return "/F1 " + size + " Tf 1 0 0 1 " + x + " " + y + " Tm (" + pdfText(text3) + ") Tj";
+  }
   function keyerPageStream(slip) {
-    const lines = ["Keyer Slip " + slip.slip_number, ...rowFields.flatMap(([label, key2]) => {
+    const fields4 = rowFields.map(([label, key2]) => {
       const value = Array.isArray(slip[key2]) ? slip[key2].join(", ") : slip[key2];
-      return [label, ...wrapKeyerText(value ?? "\u2014")];
-    })];
-    const step = Math.min(22, Math.floor(685 / lines.length));
-    const size = Math.min(11, Math.max(6, step - 3));
-    const fields4 = lines.map((line, index) => {
-      const font = index === 0 ? 21 : size;
-      return "/F1 " + font + " Tf 1 0 0 1 42 " + (742 - index * step) + " Tm (" + pdfText(line) + ") Tj";
+      return { label, lines: wrapKeyerText(value || "\u2014") };
     });
-    return ["0.07 0.20 0.13 rg 0.07 0.20 0.13 RG", "42 711 m 570 711 l S", "BT", ...fields4, "ET"].join("\n") + "\n";
+    const lineCount = fields4.reduce((count, field2) => count + field2.lines.length + 1, 0);
+    const step = Math.min(20, Math.floor(655 / lineCount));
+    const size = Math.min(11, Math.max(6, step - 2));
+    const text3 = [keyerVectorText("Keyer Slip " + slip.slip_number, 42, 742, 21)];
+    let y = 691;
+    for (const { label, lines } of fields4) {
+      text3.push(keyerVectorText(label, 42, y, size));
+      for (const line of lines) {
+        text3.push(keyerVectorText(line, 184, y, size));
+        y -= step;
+      }
+      y -= step;
+    }
+    return ["0.07 0.20 0.13 rg 0.07 0.20 0.13 RG", "42 711 m 570 711 l S", "BT", ...text3, "ET"].join("\n") + "\n";
   }
   function keyerPdfObjects(slips) {
     const pageNumbers = slips.map((_, index) => 4 + index * 2);
     const objects = [
       "<< /Type /Catalog /Pages 2 0 R >>",
       "<< /Type /Pages /Kids [" + pageNumbers.map((number3) => number3 + " 0 R").join(" ") + "] /Count " + slips.length + " >>",
-      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"
     ];
     for (const [index, slip] of slips.entries()) {
       const stream = keyerPageStream(slip);

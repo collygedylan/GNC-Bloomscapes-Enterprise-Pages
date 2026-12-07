@@ -45,9 +45,40 @@
   padding: .4rem 0;
   border-top: 1px solid #34634d;
 }
+body.current-view-managers:has(#manager-production-schedule-root [data-prod-schedule-mount]) #main-scroll-area {
+  padding-inline: 0 !important;
+}
+body.current-view-managers:has(#manager-production-schedule-root [data-prod-schedule-mount]) :is(#view-wrapper, #view-managers, #managers-content, #manager-production-schedule-root) {
+  width: 100%;
+  max-width: none !important;
+  min-width: 0;
+}
+body.current-view-managers:has(#manager-production-schedule-root .schedule-funnel-launcher) :is(#main-scroll-area, #view-wrapper, #view-managers, #managers-content, #manager-production-schedule-root, .prod-schedule-shell) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .prod-schedule-shell {
-  margin: 0 .35rem;
-  padding: .35rem;
+  margin: 0;
+  padding: .35rem 0;
+  border-inline-width: 0;
+}
+.prod-schedule-shell [data-prod-schedule-mount]:has(.schedule-funnel-launcher),
+.prod-schedule-shell [data-prod-schedule-mount] > div:has(> .schedule-funnel-launcher) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.prod-schedule-shell {
+  background: var(--surface-gradient,linear-gradient(150deg,#103220,#081c12));
+  color: var(--bloom-ink,#ecfdf5);
+}
+.prod-schedule-shell :is(button, input, select, textarea) {
+  background: var(--bloom-card,#081c12);
+  border-color: var(--bloom-border,#448b65);
 }
 .prod-schedule-shell > p:empty {
   display: none;
@@ -63,6 +94,9 @@
 .schedule-funnel-launcher {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  flex: 1 1 auto;
+  width: 100%;
   gap: .4rem;
 }
 .schedule-funnel-launcher button,
@@ -72,16 +106,13 @@
   gap: .15rem;
   min-width: 0;
   text-align: start;
-  background:
-    linear-gradient(
-      150deg,
-      #103220,
-      #081c12);
+  background: var(--surface-gradient,linear-gradient(150deg,#103220,#081c12));
   padding: .55rem .7rem;
+  overflow-wrap: anywhere;
 }
 .schedule-funnel-launcher small,
 .prod-upcoming-list > button small {
-  color: #afd3bd;
+  color: var(--bloom-secondary,#afd3bd);
 }
 .schedule-worklist-controls {
   display: flex;
@@ -968,8 +999,9 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
 }
 [data-production-hub]:not([hidden]) {
   display: grid;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  width: 100%;
   height: 100%;
   padding: 8px 10px;
   gap: 6px;
@@ -985,12 +1017,8 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
   padding: .75rem;
   border: 2px solid var(--ops-border-strong, rgba(74, 222, 128, .42));
   border-radius: 12px;
-  background:
-    linear-gradient(
-      150deg,
-      #103220,
-      #081c12);
-  color: #fff;
+  background: var(--surface-gradient,linear-gradient(150deg,#103220,#081c12));
+  color: var(--bloom-ink,#fff);
   text-align: center;
   font-size: clamp(1.15rem, 3vw, 1.75rem);
   font-weight: 700;
@@ -1005,8 +1033,6 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
 }
 @media (min-width: 1024px) {
   [data-production-hub]:not([hidden]) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: minmax(0, 1fr);
     padding: 16px 2.2vw;
     gap: 14px;
   }
@@ -1014,11 +1040,11 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
 
 /* src/ui/production-prop.css */
 .production-prop {
-  color: #e6fbf0;
-  color-scheme: dark;
+  color: var(--bloom-ink,#e6fbf0);
   padding: .75rem;
-  max-width: 78rem;
-  margin-inline: auto;
+  max-width: none;
+  min-width: 0;
+  width: 100%;
   overflow-wrap: anywhere;
 }
 .production-prop [hidden] {
@@ -1028,6 +1054,10 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: .65rem;
+}
+.production-prop [data-prop-steps]:not([hidden]) {
+  grid-auto-rows: minmax(0, 1fr);
+  min-height: calc(100dvh - 190px);
 }
 .production-prop [data-prop-steps] > button {
   min-height: 5.25rem;
@@ -1040,19 +1070,19 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
   min-width: 0;
   border: 1px solid #48735e;
   border-radius: .55rem;
-  background: #103220;
+  background: var(--surface-gradient,linear-gradient(150deg,#103220,#081c12));
   color: inherit;
   padding: .35rem .6rem;
 }
 .production-prop button:hover,
 .production-prop button:focus-visible {
-  background: #1d5137;
+  background: var(--bloom-nested,#1d5137);
 }
 .production-prop button:disabled {
   opacity: .55;
 }
 .production-prop input::placeholder {
-  color: #a6c5b3;
+  color: var(--bloom-secondary,#a6c5b3);
 }
 .production-prop [data-prop-heading] {
   font-size: 1.15rem;
@@ -1080,11 +1110,7 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
   padding: .7rem;
   border: 1px solid #315541;
   border-radius: .65rem;
-  background:
-    linear-gradient(
-      145deg,
-      #103220,
-      #081c12);
+  background: var(--surface-gradient,linear-gradient(145deg,#103220,#081c12));
   content-visibility: auto;
   contain-intrinsic-size: auto 130px;
 }
@@ -1094,7 +1120,7 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
 .production-prop .prop-card h4 {
   margin: 0 0 .3rem;
   font-weight: 730;
-  color: #d9ffeb;
+  color: var(--bloom-ink,#d9ffeb);
 }
 .production-prop .prop-card p {
   margin: 0 0 .3rem;
@@ -1104,7 +1130,7 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
   gap: .5rem;
 }
 .production-prop .prop-watch {
-  color: #f6df9a;
+  color: var(--ops-text-muted,#f6df9a);
 }
 .production-prop form.prop-card {
   display: grid;
