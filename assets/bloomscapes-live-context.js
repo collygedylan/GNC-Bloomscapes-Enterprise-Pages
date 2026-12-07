@@ -212,7 +212,7 @@ function buildProductionLiveBackgroundAdapters(context,view,adapters,foregroundC
         appendDashboardSyncBackground(backgroundAdapters,foregroundIds,foregroundContext,holdColdSoc);
     }
     salesOfficeBackground.forEach((adapter) => {
-        if (!foregroundIds.has(adapter.id) && !backgroundAdapters.some(item => item.id === adapter.id)) backgroundAdapters.push(adapter);
+        if (!isNativeFarmCoreAdapter(adapter) && missingBackgroundLiveAdapter(backgroundAdapters,foregroundIds,adapter.id)) backgroundAdapters.push(adapter);
     });
     // Assignment reads authorize card actions, not catalog visibility.
     // Until loaded the existing action checks remain denied.

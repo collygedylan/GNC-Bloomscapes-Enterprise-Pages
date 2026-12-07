@@ -12,17 +12,18 @@ body[data-ops-theme] {
 }
 html body[data-ops-theme="light"] {
   --bloom-nested: #F8FAFC;
-  --bg-canvas: #F4F6F8;
+  --bg-canvas: #f3f7f5;
+  --bloom-ink: #071d12;
   --bg-surface: #fff;
-  --text-main: #17201d;
+  --text-main: #071d12;
   --text-muted: #475569;
   --border-subtle: var(--bloom-border);
-  --surface-gradient: var(--bloom-card);
+  --surface-gradient: linear-gradient(150deg,#fff,#f3f7f5);
 }
 html body[data-ops-theme="dark"] {
-  --bg-canvas: #090B0A;
-  --bg-surface: #111513;
-  --surface-gradient: var(--bloom-card);
+  --bg-canvas: #081c12;
+  --bg-surface: #103220;
+  --surface-gradient: linear-gradient(150deg,#103220,#081c12);
   --border-subtle: var(--bloom-border);
   --bloom-nested: #171C19;
   --bloom-card: #111513;

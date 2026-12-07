@@ -420,6 +420,16 @@ async function executePlanting(call, port, args, options) {
     return receipt;
 }
 
+async function reactivateScheduleShift(call,port,farm,line,options) {
+    const scope = requireFarmScope(port,farm,options?.signal);
+    const receipt = await call({p_command:'reactivate_shift',p_farm:farm,p_line:line},options);
+    if (scope!==requireFarmScope(port,farm) || receipt?.farm!==farm || receipt.line!==line
+        || !Number.isInteger(receipt.reactivated_sources) || receipt.reactivated_sources<0) {
+        throw new Error('Shift reactivation receipt did not match the requested line.');
+    }
+    return receipt;
+}
+
 function retainConfirmedAssignments(port, args, receipt) {
     const entry = farmSnapshots.get(JSON.stringify([port.readScope(), args.p_farm]));
     if (!entry?.snapshot) return;
@@ -478,6 +488,7 @@ function createProdScheduleApi(port) {
             'p_row', 'p_item', 'p_qty', 'p_date', 'p_location', 'p_expected_price', 'p_search', 'p_note', 'p_source_row']);
     return Object.freeze({
         executePlanting: executePlanting.bind(null, planting, port),
+        reactivateShift: reactivateScheduleShift.bind(null,planting,port),
         readSchedule: readDivisionSchedule.bind(null, port),
         readFullFarmSchedule: readFullFarmSchedule.bind(null, port),
         updateFullFarmSchedule: updateFullFarmSchedule.bind(null, port),

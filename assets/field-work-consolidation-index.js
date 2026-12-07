@@ -5,8 +5,8 @@ function consolidationField(row,key) {
     return String(row[key] ?? row[key.toLowerCase()] ?? '').trim();
 }
 
-/** @param {object[]} rows Physical inventory rows. @param {Function} resolve Canonical row resolver. @returns {object[]} Item and sales-year index. */
-function buildFieldWorkConsolidationIndex(rows, resolve = resolveCanonicalInventoryRow) {
+/** @param {object[]} rows Physical inventory rows. @param {Function} resolve Canonical row resolver. @param {number} activeYear Active four-digit sales year. @returns {object[]} Item and sales-year index. */
+function buildFieldWorkConsolidationIndex(rows, resolve = resolveCanonicalInventoryRow, activeYear) {
     const items = new Map();
     for (const input of rows.flatMap(row=>row.__physicalInventoryRows || [row])) {
         const identity = bloomscapesWorkBrowserIdentity(input);
@@ -18,10 +18,11 @@ function buildFieldWorkConsolidationIndex(rows, resolve = resolveCanonicalInvent
         const location = LocationCode.normalize(consolidationField(row,'LOCATIONCODE'));
         const block = LocationCode.base(location);
         addConsolidationBrowseLocation(item,location,block);
-        const year = consolidationField(row,'SALEYEAR');
+        const year = consolidationYear(consolidationField(row,'SALEYEAR'));
         const quantity = Number(consolidationField(row,'PTRONHAND').replaceAll(',',''));
-        if (!/^20\d{2}$/.test(year) || !(quantity > 0)) continue;
-        recordConsolidationLot(item,year,row,location,block,quantity);
+        if (!(quantity > 0)) continue;
+        const period = activeYear ? consolidationSalesPeriod(row,year,activeYear) : year;
+        if (period) recordConsolidationLot(item,period,row,location,block,quantity,activeYear);
     }
     const entries = [...items.values()];
     for (const item of entries) item.distributed = [...item.years.values()].some(group=>group.blocks.size - Number(group.blocks.has('')) > 1);
@@ -42,11 +43,25 @@ function addConsolidationBrowseLocation(item,location,block) {
     item.locations.set(block,{first,count:(previous?.count || 0)+1});
 }
 
-function recordConsolidationLot(item,year,row,location,block,quantity) {
-    if (!item.years.has(year)) item.years.set(year,{year,cans:0,excluded:0,blocks:new Set(),lots:[]});
-    const group = item.years.get(year);
+function consolidationYear(raw) {
+    if (/^20\d{2}$/.test(raw)) return raw;
+    return /^\d{2}$/.test(raw) ? '20'+raw : '';
+}
+
+function consolidationSalesPeriod(row,year,activeYear) {
+    const lot = consolidationField(row,'LOTCODE').toUpperCase();
+    const season = consolidationField(row,'SEASON').toUpperCase() || lot.split('.').at(-1);
+    if (season==='Y') return 'FUTURE_SY';
+    if (!year || !/^(F1|S1|U[123])$/.test(season)) return '';
+    if (Number(year)<activeYear) return 'PAST_SY';
+    return Number(year)===activeYear ? 'CURRENT_SY' : 'FUTURE_SY';
+}
+
+function recordConsolidationLot(item,period,row,location,block,quantity,activeYear) {
+    if (!item.years.has(period)) item.years.set(period,{year:period,activeYear,cans:0,excluded:0,blocks:new Set(),lots:[]});
+    const group = item.years.get(period);
     const lot = consolidationField(row,'LOTCODE');
-    if (consolidationField(row,'SEASON').toUpperCase()==='Y' || /\.Y$/i.test(lot)) {
+    if (!activeYear && (consolidationField(row,'SEASON').toUpperCase()==='Y' || /\.Y$/i.test(lot))) {
         group.excluded += quantity;
         return;
     }
@@ -120,7 +135,7 @@ function rankFieldWorkConsolidation(group,suggestions) {
         counts.set(lot.block,(counts.get(lot.block) || 0)+lot.quantity);
     }
     for (const row of suggestions) {
-        if (!group.blocks.has(row.source_locationcode)) continue;
+        if (!group.activeYear && !group.blocks.has(row.source_locationcode)) continue;
         const fits = row.capacity_status==='Capacity verified' && row.shade_compatible && row.water_compatible;
         const option = {row,fits,destinationCans:counts.get(row.destination_locationcode) || 0};
         (option.destinationCans ? existing : fallback).push(option);

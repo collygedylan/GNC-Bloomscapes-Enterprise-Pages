@@ -38,9 +38,13 @@ function renderConsolidationSection(title,options,winner,labelOptions) {
 
 function renderConsolidationDestination(option,recommended,index) {
     const {row} = option;
-    const titles = ['Total Block Beds','Occupied Now (All Items)','Reserved Planting Beds · '+row.reservation_basis,'Open Beds Available','Beds Needed for Move'];
+    const titles = ['Total Beds','Occupied Beds (All Items on Block)','Reserved Planting Beds · '+row.reservation_basis,'Open Beds','Beds Needed for Move'];
     const values = [row.total_beds,row.occupied_beds_now,row.reserved_beds,row.open_beds_available,row.beds_needed_for_move];
-    const proof = titles.map((title,i)=>'<div><dt>'+title+'</dt><dd>'+formatConsolidationBeds(values[i])+'</dd></div>').join('');
+    const display = values.map(formatConsolidationBeds);
+    if (row.open_beds_available != null && Number(row.cpb_used)>0) {
+        display[3] += ' ('+consolidationCans.format(Math.floor(Math.max(0,row.open_beds_available)*row.cpb_used))+' open cans)';
+    }
+    const proof = titles.map((title,i)=>'<div><dt>'+title+'</dt><dd>'+display[i]+'</dd></div>').join('');
     return '<article data-consolidation-destination class="consolidation-destination">'
         +(recommended ? '<p class="consolidation-fits">#1 Recommended · 100% Whole-Group Move</p>' : '')
         +(index ? '<small>Option '+index+'</small>' : '')
@@ -52,8 +56,9 @@ function renderConsolidationDestination(option,recommended,index) {
 function renderConsolidationSafeguards({row,fits}) {
     const balance = row.open_beds_available == null || row.beds_needed_for_move == null
         ? null : row.open_beds_available-row.beds_needed_for_move;
-    const difference = balance===null ? '' : ' · '+formatConsolidationBeds(Math.abs(balance))
-        +(balance<0 ? ' beds short' : ' beds remaining');
+    const difference = balance == null ? '' : balance<0
+        ? ' · Short by '+formatConsolidationBeds(-balance)+' beds'
+        : ' · Fits +'+consolidationCans.format(row.cans_to_move_in)+' cans ✓';
     const compatible = 'Shade '+(row.shade_compatible ? 'compatible' : 'not verified')+' · Water '+(row.water_compatible ? 'compatible' : 'not verified');
     const sources = row.source_mix_warning?.split(' + ') || [];
     if (sources.includes('SH') && sources.includes('LD')) sources.sort((a,b)=>(a==='SH' ? -1 : 0)-(b==='SH' ? -1 : 0));
