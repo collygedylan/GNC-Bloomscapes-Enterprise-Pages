@@ -23,12 +23,9 @@ function getManagerModuleMeta(tab = activeHomeTab) {
     if (safeTab === MANAGER_TABLE_MANAGEMENT_VIEW) return { label: 'Table Management', description: 'Manage authorized maintained tables and browse read-only history.', icon: 'ph-table' };
     if (safeTab === MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW) return { label: 'Assigned Items', description: 'Export warehouse assigned item rows by AssignedTo.', icon: 'ph-user-list' };
     if (safeTab === MANAGER_CUSTOMER_REP_MAP_VIEW) return { label: 'Customer Assignments', description: 'Assign customer and consignee sales reps, or restore their imported assignments.', icon: 'ph-address-book' };
-    if (safeTab === MANAGER_EVAL_REPORTS_VIEW) return { label: 'Eval Reports', description: 'Open live Drive-based Eval inventory reports.', icon: 'ph-chart-bar' };
-    if (safeTab === MANAGER_EVAL_REPORTS_2_VIEW) return { label: 'Reports', description: 'Open Apps Script-compatible reports and Item Inquiry from live Park Hill inventory.', icon: 'ph-chart-line-up' };
     if (safeTab === MANAGER_HISTORICAL_REPORT_VIEW) return { label: 'Historical Report', description: 'Search Common Name and ContSize history with selectable columns.', icon: 'ph-clock-counter-clockwise' };
     if (safeTab === MANAGER_SHORTAGE_CANCEL_VIEW) return { label: 'Shortage/Cancel', description: 'Review SOC rows where ordered and shipped quantities do not match.', icon: 'ph-warning-circle' };
     if (safeTab === MANAGER_BLOCK_CLEARING_VIEW) return { label: 'Block Clearing', description: 'Email grouped clearing instructions from Drive Mode rows.', icon: 'ph-broom' };
-    if (safeTab === MANAGER_ACCESS_CONTROL_VIEW) return { label: 'User & Role Access', description: 'Set inherited role permissions and individual feature overrides.', icon: 'ph-shield-checkered' };
     if (safeTab === MANAGER_CODEX_OPERATIONS_VIEW) return { label: 'Codex Operations', description: 'Report a defect, review the repair, and approve one exact commit.', icon: 'ph-terminal-window' };
     if (safeTab === MANAGER_SALES_REPS_VIEW) return { label: 'Request History', description: 'Search assigned requests and completed history.', icon: 'ph-users-three' };
     if (safeTab === MANAGER_DELIVERY_RECOVERY_VIEW) return { label: 'Delivery Recovery', description: 'Review and retry stalled request deliveries.', icon: 'ph-lifebuoy' };
@@ -46,17 +43,39 @@ function getManagerModuleMeta(tab = activeHomeTab) {
 
 /** @param {object} access Manager grants. @param {Array|null} approvalTabs Eligible approvals. @param {Array|null} toolTabs Eligible tools. @returns {string} Module picker markup. */
 function renderManagerModulePicker(access = getManagersToolAccess(), approvalTabs = null, toolTabs = null) {
-    const options=getManagerModuleOptions(access,approvalTabs,toolTabs).filter(option=>
-        option.id===MANAGER_ACCESS_CONTROL_VIEW || !getManagerTableManagementKey(option.id));
+    const options = getManagerModuleOptions(access,approvalTabs,toolTabs).filter(option=>!getManagerTableManagementKey(option.id));
     const search=normalizeSearchValue(managersSearchTerm || '');
     const cards=options.map(option=>{
         const meta=getManagerModuleMeta(option.id);
         return {...option,...meta,label:option.label || meta.label};
-    }).filter(option=>!search || managerTextMatchesSearch([option.label,option.description,option.id]));
+    }).concat(getManagerInventoryShortcuts()).filter(option=>!search || managerTextMatchesSearch([option.label,option.description,option.id]));
     if (!cards.length) {
         return '<div class="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-sm font-bold text-slate-400">No manager modules match that search.</div>';
     }
     return '<div class="manager-module-grid">'+cards.map(renderManagerModuleCard).join('')+'</div>';
+}
+
+function getManagerInventoryShortcuts() {
+    const tools = [];
+    if (canAccessView('smart-moves')) {
+        tools.push({id:'smart-sales', label:'Smart Sales', description:'Review sales opportunities.', icon:'ph-trend-up', direct:true});
+        if (getRoleAccessState().isAdmin) {
+            tools.push({id:'smart-moves', label:'Move Intelligence', description:'Review inventory move recommendations.', icon:'ph-arrows-left-right', direct:true});
+        }
+    }
+    if (canAccessView('historical-requests')) {
+        tools.push({id:'historical-requests', label:'Historical Requests', description:'Browse completed requests.', icon:'ph-clock-counter-clockwise', direct:true});
+    }
+    return tools;
+}
+
+/** @param {string} tool Manager inventory shortcut. @returns {false} Prevents the default button action. */
+function openManagerInventoryShortcut(tool) {
+    if (!getManagerInventoryShortcuts().some(option=>option.id===tool)) return false;
+    if (tool === 'historical-requests') return switchView(tool);
+    switchView('smart-moves');
+    if (getCurrentVisibleViewId() === 'smart-moves') setSalesIntelligenceMode(tool === 'smart-sales' ? 'rep' : 'admin');
+    return false;
 }
 
 function renderManagerModuleCard(option) {
@@ -65,9 +84,10 @@ function renderManagerModuleCard(option) {
     const name=esc(label+': '+description);
     const key=option.id===MANAGER_RUNTIME_WATCHDOG_VIEW ? 'watchdog-monitor' : esc(option.id);
     const count=option.id===MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW ? getManagerUnassignedItemcodes().length : 0;
+    const action = option.direct ? openManagerInventoryShortcut.name : 'setHomeTab';
     const badge=count ? '<span data-manager-unassigned-badge class="rounded-full bg-amber-100 px-2 py-1 text-xs font-bold text-amber-950">'+count+' unassigned</span>' : '';
     return '<button type="button" class="manager-module-card" data-manager-module="'+key+'" title="'+name+'" aria-label="'+name+
-        '" onclick="return setHomeTab(\''+escJsAttrValue(option.id)+'\')">'+
+        '" onclick="return '+action+'(\''+escJsAttrValue(option.id)+'\')">'+
         '<span class="manager-module-icon"><i class="ph-bold '+esc(option.icon || 'ph-squares-four')+'"></i></span>'+
         '<span class="manager-module-title">'+esc(label)+'</span>'+badge+'</button>';
 }
@@ -93,12 +113,9 @@ function getManagerToolTabs(access = getManagersToolAccess()) {
     }
     if (access.canViewAssignedItemsExport) tabs.push({ id: MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW, label: 'Assigned Items' });
     if (access.canManageCustomerRepMappings) tabs.push({ id: MANAGER_CUSTOMER_REP_MAP_VIEW, label: 'Customer Assignments' });
-    if (access.canViewEvalReports) tabs.push({ id: MANAGER_EVAL_REPORTS_VIEW, label: 'Eval Reports' });
-    if (access.canViewEvalReports2) tabs.push({ id: MANAGER_EVAL_REPORTS_2_VIEW, label: 'Reports' });
     if (access.canViewHistoricalReport) tabs.push({ id: MANAGER_HISTORICAL_REPORT_VIEW, label: 'Historical Report' });
     if (access.canViewShortageCancel) tabs.push({ id: MANAGER_SHORTAGE_CANCEL_VIEW, label: 'Shortage/Cancel' });
     if (access.canViewBlockClearing) tabs.push({ id: MANAGER_BLOCK_CLEARING_VIEW, label: 'Block Clearing' });
-    if (access.canManageAccessControl) tabs.push({ id: MANAGER_ACCESS_CONTROL_VIEW, label: 'User & Role Access' });
     if (access.canViewCodexOperations) tabs.push({ id: MANAGER_CODEX_OPERATIONS_VIEW, label: 'Codex Operations' });
 
     if (access.canManageDeliveryRecovery) tabs.push({ id: MANAGER_DELIVERY_RECOVERY_VIEW, label: 'Delivery Recovery' });

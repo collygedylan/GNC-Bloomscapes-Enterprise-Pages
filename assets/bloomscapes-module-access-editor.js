@@ -86,46 +86,6 @@ function installStagingTableStyles() {
     document.head.append(style);
 }
 
-function scheduleAccessCell(type, subject) {
-    const level = scheduleModuleLevel(type, subject);
-    const flag = level === 'FULL_EDIT' ? 'Y' : 'N';
-    return `<td data-access-level="${level}">${flag} · ${level}</td>`;
-}
-
-/** @param {string} mode Role or user subjects. @param {Array} subjects Current directory subjects.
- * @returns {string} Fixed grants for the two isolated staging modules. */
-function renderScheduleAccessMatrix(mode, subjects) {
-    const type = mode === 'User' ? 'USER' : 'ROLE';
-    const rows = [...new Set(subjects)].filter(Boolean).sort().map(subject =>
-        `<tr><th scope="row">${esc(subject)}</th>${scheduleAccessCell(type,subject).repeat(2)}</tr>`).join('');
-    return `<div class="schedule-access-scroll" tabindex="0" aria-label="Module and view grants"><table>
-        <thead><tr><th scope="col">${mode}</th>
-        <th scope="col" data-access-key="view_prod_schedule">Production Schedule</th>
-        <th scope="col" data-access-key="view_intercompany_po">Intercompany PO</th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="3">Directory has no subjects.</td></tr>'}</tbody></table></div>`;
-}
-
-/** @param {HTMLDialogElement} dialog Directory's shared dialog. @param {object} state Current authorized directory state.
- * @returns {void} Opens the protected Module & View Access tab. */
-function openScheduleAccessMatrix(dialog, state) {
-    installStagingTableStyles();
-    dialog.innerHTML = `<header><h2>Module &amp; View Access</h2>
-        <button type="button" data-user-directory-command="close-dialog" aria-label="Close">×</button></header>
-        <div role="group" aria-label="Access mode"><button type="button" data-schedule-access-mode="Role">Change By Role</button>
-        <button type="button" data-schedule-access-mode="User">Change By User</button></div>
-        <div data-schedule-access-matrix></div>`;
-    const buttons = [...dialog.querySelectorAll('[data-schedule-access-mode]')];
-    for (const button of buttons) button.onclick = () => paintScheduleAccessMatrix(dialog,state,buttons,button.dataset.scheduleAccessMode);
-    paintScheduleAccessMatrix(dialog,state,buttons,'Role');
-    dialog.showModal();
-}
-
-function paintScheduleAccessMatrix(dialog,state,buttons,mode) {
-    for (const button of buttons) button.setAttribute('aria-pressed',String(button.dataset.scheduleAccessMode === mode));
-    const subjects = mode === 'Role' ? state.roles : [...state.rows.values()].map(row => row.fields.username);
-    dialog.querySelector('[data-schedule-access-matrix]').innerHTML = renderScheduleAccessMatrix(mode,subjects);
-}
-
 /** Mount the user and role access editor for the signed-in administrator.
  * @param {HTMLElement} host Editor container.
  * @returns {Promise<void>} Resolves after the permissions are displayed.
@@ -177,43 +137,38 @@ function mountConsolidationGrantControl(host,type,key) {
     if (borrowedHelpPreview() || currentUser !== 'dylan_collyge') return;
     const owner = getSupabaseReadIdentityScope();
     const current = () => label.isConnected && owner === getSupabaseReadIdentityScope() && !borrowedHelpPreview();
-    const label = host.appendChild(document.createElement('label'));
-    label.className = 'consolidation-grant-control';
-    label.textContent = 'Field Work Consolidation';
-    const select = label.appendChild(document.createElement('select'));
-    select.setAttribute('aria-label','Field Work Consolidation');
-    select.disabled = true;
-    select.add(new Option('N','N'));
-    select.add(new Option('Y','Y'));
+    const label = host.querySelector('[data-directory-consolidation]');
+    if (!label) return;
+    const input = label.querySelector('input');
     const status = label.appendChild(document.createElement('span'));
     status.setAttribute('role','status');
     status.textContent = 'Loading…';
     const editable = type === 'USER' && canEditConsolidationUserGrant(key);
     void runConsolidationAccessSettings(type,key).then(grant => {
         if (!current()) return;
-        select.value = grant;
-        select.disabled = !editable;
+        input.checked = grant === 'Y';
+        input.disabled = !editable;
         status.textContent = '';
-        if (editable) select.onchange = () => void dispatchConsolidationGrant(select,status,key,current);
+        if (editable) input.onchange = () => void dispatchConsolidationGrant(input,status,key,current);
     }).catch(error => { if (current()) status.textContent = error.message; });
 }
 
-async function dispatchConsolidationGrant(select,status,key,current) {
-    const requested = select.value;
-    select.disabled = true;
+async function dispatchConsolidationGrant(input,status,key,current) {
+    const requested = input.checked;
+    input.disabled = true;
     status.textContent = 'Saving…';
     try {
-        const grant = await runConsolidationAccessSettings('USER',key,requested === 'Y');
+        const grant = await runConsolidationAccessSettings('USER',key,requested);
         if (!current()) return;
-        select.value = grant;
+        input.checked = grant === 'Y';
         status.textContent = 'Saved.';
         if (key === currentUser) await window.GncUserAccessControl?.loadSelf?.({force:true});
     } catch (error) {
         if (!current()) return;
-        select.value = requested === 'Y' ? 'N' : 'Y';
+        input.checked = !requested;
         status.textContent = error.message;
     } finally {
-        if (current()) select.disabled = false;
+        if (current()) input.disabled = false;
     }
 }
 

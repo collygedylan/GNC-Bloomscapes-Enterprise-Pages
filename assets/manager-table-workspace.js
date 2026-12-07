@@ -1,12 +1,12 @@
 /** @param {string} tab Manager route key. @returns {string} Corresponding table key, if registered. */
 function getManagerTableManagementKey(tab = '') {
     const key = String(tab || '').trim().toLowerCase();
-    const aliases = {'assigned-items':'assigned-items','assigned-items-export':'assigned-items','company-directory':'company-directory','inquiry-coverage':'inquiry-coverage','item-inquiry-coverage':'inquiry-coverage','customer-assignments':'customer-assignments','customer-rep-map':'customer-assignments','user-role-access':'user-role-access','access-control':'user-role-access','av-note-users':'av-note-users','av-blanks-photo-bypass':'av-note-users','season':'season','season-settings':'season','app-season-settings':'season','season-priority':'season-priority'};
+    const aliases = {'assigned-items':'assigned-items','assigned-items-export':'assigned-items','company-directory':'company-directory','inquiry-coverage':'inquiry-coverage','item-inquiry-coverage':'inquiry-coverage','customer-assignments':'customer-assignments','customer-rep-map':'customer-assignments','user-controls':'user-controls','user-role-access':'user-controls','access-control':'user-controls','av-note-users':'av-note-users','av-blanks-photo-bypass':'av-note-users','season':'season','season-settings':'season','app-season-settings':'season','season-priority':'season-priority'};
     return aliases[key] || (key !== 'prod-schedule' && globalThis.GncNurseryModel?.TABLES?.some(item => item.id === key) ? key : '');
 }
 /** @param {string} key Table directory key. @returns {string} Corresponding shared tab, if registered. */
 function getManagerTableManagementLegacyTab(key = '') {
-    return {'assigned-items':'assigned-items-export','customer-assignments':'customer-rep-map','user-role-access':'access-control','av-note-users':'av-blanks-photo-bypass','season':'season-settings','season-priority':'season-priority'}[key] || '';
+    return {'assigned-items':'assigned-items-export','customer-assignments':'customer-rep-map','av-note-users':'av-blanks-photo-bypass','season':'season-settings','season-priority':'season-priority'}[key] || '';
 }
 
 const tableDirectoryDetails = {
@@ -14,7 +14,6 @@ const tableDirectoryDetails = {
     'user-controls':['User Controls','Manage user profiles, farm access and permissions.'],
     'ph-job-codes':['10-PH Job Codes','Park Hill job codes and departments.'],
     'tx-job-codes':['20-TX Job Codes','El Campo job codes and descriptions.'],
-    'user-role-access':['User & Role Access','Review individual permissions and role defaults.'],
     'company-directory':['Company Directory','Find people and manage their farm access.'],
     'customer-assignments':['Customer Assignments','Manage customer and consignee rep assignments.'],
     'action-discrepancy':['Action Discrepancy','Review discrepancies in recorded actions.'],
@@ -45,7 +44,6 @@ function getManagerTableManagementItems(access = getManagersToolAccess()) {
         { id:'company-directory', label:'Company Directory', section:'editable', visible:typeof canonicalFeaturePermission !== 'function' || canonicalFeaturePermission('can_access_manager_tab') !== false },
         { id:'inquiry-coverage', label:'Inquiry Coverage', section:'editable', visible:typeof canonicalFeaturePermission !== 'function' || canonicalFeaturePermission('can_access_manager_tab') !== false },
         { id:'customer-assignments', label:'Customer Assignments', section:'editable', visible:access.canManageCustomerRepMappings },
-        { id:'user-role-access', label:'User & Role Access', section:'editable', visible:access.canManageAccessControl },
         { id:'av-note-users', label:'AV Note Users', section:'editable', visible:access.canManageAvBlanksPhotoBypass },
         { id:'season', label:'Season', section:'editable', visible:access.canManageSeasonSettings },
         { id:'season-priority', label:'Season Priority', section:'editable', visible:access.canViewSeasonPriority },
@@ -59,7 +57,7 @@ function getManagerTableManagementItems(access = getManagersToolAccess()) {
 
 /** @param {object[]} items Visible table definitions. @returns {object[]} Cards in directory order. */
 function managerTableDirectoryItems(items) {
-    const order = ['assigned-items','user-controls','ph-job-codes','tx-job-codes','user-role-access','company-directory',
+    const order = ['assigned-items','user-controls','ph-job-codes','tx-job-codes','company-directory',
         'customer-assignments','action-discrepancy','inquiry-coverage','av-note-users','season','season-priority'];
     const schedules = items.filter(item => item.nursery);
     return [...order.map(key => items.find(item => item.id === key)).filter(Boolean), ...schedules];

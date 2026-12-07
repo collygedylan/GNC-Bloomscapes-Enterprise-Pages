@@ -3,11 +3,18 @@ const directoryAreaRoles = [
     ['eval','Eval'], ['rep','Sales Rep'], ['csr','CSR'], ['crew','Crew']
 ];
 
+/** @param {HTMLElement} host User Controls detail.
+ * @param {object} row Selected directory receipt.
+ * @param {Function} [current] Lifecycle ownership check.
+ * @returns {void} Mounts the selected user's business-area policy. */
 function mountDirectoryUserAreaPolicy(host, row, current = () => true) {
     if (!row.id || row.preview) return;
     mountDirectoryAreaPolicy(host, {id:row.id}, !row.editable, current);
 }
 
+/** @param {HTMLElement} host User Controls role form.
+ * @param {string} role Selected role.
+ * @returns {void} Mounts the selected role's business-area defaults. */
 function mountDirectoryRoleAreaPolicy(host, role) {
     if (!['manager','supervisor'].includes(role)) return;
     mountDirectoryAreaPolicy(host, {role}, false, () => host.isConnected);
@@ -87,7 +94,7 @@ function renderDirectoryAreaPills(legend,name,options,selected,locked,type='chec
 function renderDirectoryAreaOverrides(overrides,locked,userPolicy) {
     const groups = BLOOMSCAPES_BUSINESS_AREAS.map(area => {
         const views = area.id === 'PRODUCTION' ? [...area.views,...BLOOMSCAPES_STUDIO_PHASES.map(([key,label])=>[bloomscapesStudioPermission(key),label])] : area.views;
-        return '<fieldset><legend>'+area.id+'</legend>'+views.map(([key,label])=>renderDirectoryAreaOverride(key,label,overrides[key],locked || userPolicy && key==='inventory-office')).join('')+'</fieldset>';
+        return '<fieldset><legend>'+area.id+'</legend>'+views.filter(([key])=>key!=='eval2').map(([key,label])=>renderDirectoryAreaOverride(key,label,overrides[key],locked || userPolicy && key==='inventory-office')).join('')+'</fieldset>';
     });
     return '<details><summary>Per-view access</summary>'+groups.join('')+'</details>';
 }

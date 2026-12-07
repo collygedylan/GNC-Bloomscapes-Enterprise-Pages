@@ -4,7 +4,7 @@ function setHomeTab(tab = 'dashboard') {
     if (!managerTableManagementDirectOpen && requestedTab === MANAGER_TABLE_MANAGEMENT_VIEW) return openManagerTableManagement();
     if (requestedTab === 'action-discrepancy') return openManagerTableManagement(requestedTab);
     if (requestedTab === MANAGER_SALES_REPS_VIEW) return openManagerSalesRepsModule();
-    if (!managerTableManagementDirectOpen && requestedTab===MANAGER_ACCESS_CONTROL_VIEW) return openDirectManagerUserDirectory();
+    if (!managerTableManagementDirectOpen && requestedTab===MANAGER_ACCESS_CONTROL_VIEW) return openManagerTableManagement('user-controls');
     if (shouldOpenManagerTableTab(requestedTab)) return openManagerTableManagement(getManagerTableManagementKey(requestedTab));
     if (!managerTableManagementDirectOpen && requestedTab === MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW) return openManagerTableManagement('assigned-items');
     if (!managerTableManagementDirectOpen && requestedTab === MANAGER_COMPANY_DIRECTORY_VIEW) return openManagerTableManagement('company-directory');
@@ -44,8 +44,6 @@ function resolveAllowedHomeTab(requestedTab) {
     if (requestedTab === MANAGER_ORDERS_VIEW && canViewManagerOrders()) return MANAGER_ORDERS_VIEW;
     if (requestedTab === MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW && canViewAssignedItemsExport()) return MANAGER_ASSIGNED_ITEMS_EXPORT_VIEW;
     if (requestedTab === MANAGER_CUSTOMER_REP_MAP_VIEW && canManageCustomerRepMappings()) return MANAGER_CUSTOMER_REP_MAP_VIEW;
-    if (requestedTab === MANAGER_EVAL_REPORTS_VIEW && canViewManagerEvalReports()) return MANAGER_EVAL_REPORTS_VIEW;
-    if (requestedTab === MANAGER_EVAL_REPORTS_2_VIEW && canViewManagerEvalReports2()) return MANAGER_EVAL_REPORTS_2_VIEW;
     if (requestedTab === MANAGER_HISTORICAL_REPORT_VIEW && canViewManagerHistoricalReport()) return MANAGER_HISTORICAL_REPORT_VIEW;
     if (requestedTab === MANAGER_SHORTAGE_CANCEL_VIEW && canViewManagerShortageCancel()) return MANAGER_SHORTAGE_CANCEL_VIEW;
     if (requestedTab === MANAGER_BLOCK_CLEARING_VIEW && canViewManagerBlockClearing()) return MANAGER_BLOCK_CLEARING_VIEW;
@@ -236,11 +234,4 @@ function scheduleAssignedItemsChrome() {
             globalThis.renderHomeOrManagersNow(true);
         }
     }, 0));
-}
-
-function openDirectManagerUserDirectory() {
-    managerTableManagementSelection='';
-    managerTableManagementDirectOpen=true;
-    try {return setHomeTab(MANAGER_ACCESS_CONTROL_VIEW);}
-    finally {managerTableManagementDirectOpen=false;}
 }
