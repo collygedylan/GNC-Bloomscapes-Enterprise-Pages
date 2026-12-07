@@ -147,7 +147,6 @@ const warmAvInventoryOwners = new WeakMap();
 const NAVIGATION_REVISION_TTL_MS = 45000;
 const NAVIGATION_REVISION_RETRY_MS = 2000;
 let navigationRevisionCache = null;
-
 function getNavigationRevisionScope() {
     return JSON.stringify([getSupabaseReadIdentityScope(), appAccessSnapshotState.snapshot?.dataPermissionVersion || '']);
 }
@@ -274,11 +273,11 @@ function ensureProductionViewDataForRender(viewId) {
         showViewErrorState(viewId, productionLiveSyncCoordinator.getStatus().message || 'Current data could not be verified. Please retry.', true, productionLiveSyncViewLoad.error);
         return true;
     }
-    if (!canDisplay) showViewLoadingState(viewId, 'Loading data...', true);
+    if (!canDisplay && viewId === 'drive') showDriveFarmLoadingCard();
+    else if (!canDisplay) showViewLoadingState(viewId, 'Loading data...', true);
     if (productionLiveSyncViewLoad?.key !== key || !productionLiveSyncViewLoad.pending) startProductionViewRead(viewId, key, canDisplay);
     return !canDisplay;
 }
-
 function startProductionViewRead(viewId, key, canDisplay) {
     const load = { key, pending: true, failed: false };
     productionLiveSyncViewLoad = load;

@@ -16,7 +16,8 @@ function getGlobalHeaderChromeState(backState = getGlobalBackState()) {
     const searchContainerId = po && !po.closest('[hidden],.hidden') ? getBloomscapesPoHeaderSearch(po) : currentView === 'tasks'
         ? (shouldShowTaskHeaderSearch() ? GLOBAL_HEADER_SEARCH_CONFIG.tasks : '')
         : GLOBAL_HEADER_SEARCH_CONFIG[currentView];
-    const searchContainer = getBloomscapesDriveModuleSearch(currentView)
+    const searchContainer = findOperationalHeaderSearch(document.getElementById('view-'+currentView))
+        || getBloomscapesDriveModuleSearch(currentView)
         || (searchContainerId ? document.getElementById(searchContainerId) : null);
     if (searchContainer) ensureHeaderSearchPlaceholder(searchContainer);
     const searchVisible = !!(searchContainer && !searchContainer.classList.contains('hidden'));
@@ -270,4 +271,55 @@ function syncGlobalHeaderSearchOwnership(activeContainer = null) {
     for (const key of ['display','visibility','height','min-height','max-height']) {
         if (activeContainer.style.getPropertyValue(key)) activeContainer.style.removeProperty(key);
     }
+}
+
+const headerSearchBindings = new WeakMap();
+let headerSearchControl;
+let headerSearchBinding;
+
+/** @param {HTMLElement} root Mounted view or subview. @param {object|null} binding Current search command and query reader.
+ * @returns {void} Reconciles the shared header immediately with this subview. */
+function bindOperationalHeaderSearch(root,binding) {
+    if (binding) {
+        root.dataset.operationalHeaderSearch = '';
+        headerSearchBindings.set(root,binding);
+    } else {
+        delete root.dataset.operationalHeaderSearch;
+        headerSearchBindings.delete(root);
+    }
+    syncGlobalHeaderChrome({reason:'operational-search',force:true});
+}
+
+function createOperationalHeaderSearch() {
+    const parking = document.createElement('div');
+    parking.hidden = true;
+    document.getElementById('app-top-chrome').append(parking);
+    const group = document.createElement('div');
+    group.id = 'operational-header-search';
+    group.innerHTML = '<input type="search" class="input-field" autocomplete="off" enterkeyhint="search">';
+    const input = group.firstElementChild;
+    input.oninput = () => {
+        if (group.parentElement?.id === 'global-header-search-slot') headerSearchBinding?.input(input.value);
+    };
+    parking.append(group);
+    return {group,input};
+}
+
+/** @param {HTMLElement} view Active view root. @returns {HTMLElement|null} Persistent header field for its active search binding. */
+function findOperationalHeaderSearch(view) {
+    const roots = [...(view?.querySelectorAll('[data-operational-header-search]') || [])];
+    if (view?.hasAttribute('data-operational-header-search')) roots.unshift(view);
+    const root = roots
+        .findLast(element=>!element.closest('[hidden],.hidden'));
+    headerSearchBinding = headerSearchBindings.get(root);
+    if (!headerSearchBinding) {
+        if (headerSearchControl) headerSearchControl.input.value = '';
+        return null;
+    }
+    const {group,input} = headerSearchControl ||= createOperationalHeaderSearch();
+    input.placeholder = headerSearchBinding.placeholder;
+    input.setAttribute('aria-label',input.placeholder);
+    const query = headerSearchBinding.query();
+    if (input.value !== query) input.value = query;
+    return group;
 }
