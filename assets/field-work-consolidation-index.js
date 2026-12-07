@@ -5,6 +5,7 @@ function consolidationField(row,key) {
     return String(row[key] ?? row[key.toLowerCase()] ?? '').trim();
 }
 
+/** @param {object[]} rows Physical inventory rows. @param {Function} resolve Canonical row resolver. @returns {object[]} Item and sales-year index. */
 function buildFieldWorkConsolidationIndex(rows, resolve = resolveCanonicalInventoryRow) {
     const items = new Map();
     for (const input of rows.flatMap(row=>row.__physicalInventoryRows || [row])) {
@@ -90,6 +91,7 @@ function addConsolidationBlockGroups(groups,item,[parent]) {
     }
 }
 
+/** @param {object[]} items Farm inventory index. @param {object} options Browse and search state. @returns {object} Available picker choices. */
 function fieldWorkConsolidationPicker(items,{mode,path,query,split}) {
     const search = query.trim().toLowerCase();
     const matches = items.filter(item=>{
@@ -109,8 +111,9 @@ function fieldWorkConsolidationPicker(items,{mode,path,query,split}) {
     return {options:matches};
 }
 
-function rankFieldWorkConsolidation(group,suggestions,locations) {
-    const configured = new Map(locations.map(row=>[row.locationcode,row]));
+/** @param {object} group Physical stock group. @param {object[]} suggestions Same-farm move options.
+ * @returns {object} Destination groups and an eligible whole-group choice. */
+function rankFieldWorkConsolidation(group,suggestions) {
     const existing = [], fallback = [];
     const counts = new Map();
     for (const lot of group.lots) {
@@ -118,10 +121,8 @@ function rankFieldWorkConsolidation(group,suggestions,locations) {
     }
     for (const row of suggestions) {
         if (!group.blocks.has(row.source_locationcode)) continue;
-        const beds = configured.get(row.destination_locationcode);
-        if (!beds) continue;
-        const fits = Number(beds.total_beds)>0 && row.fits_capacity && row.shade_compatible && row.water_compatible;
-        const option = {row,beds,fits,destinationCans:counts.get(row.destination_locationcode) || 0};
+        const fits = row.capacity_status==='Capacity verified' && row.shade_compatible && row.water_compatible;
+        const option = {row,fits,destinationCans:counts.get(row.destination_locationcode) || 0};
         (option.destinationCans ? existing : fallback).push(option);
     }
     const rank = (a,b)=>Number(b.fits)-Number(a.fits) || a.row.cans_to_move_in-b.row.cans_to_move_in
