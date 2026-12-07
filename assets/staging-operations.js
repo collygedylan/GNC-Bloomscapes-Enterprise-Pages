@@ -266,8 +266,8 @@
   }
 
   // src/views/grower/grower-reports.js
-  function el(tag2, text3, attrs = {}) {
-    const node = document.createElement(tag2);
+  function el(tag3, text3, attrs = {}) {
+    const node = document.createElement(tag3);
     if (text3 !== void 0 && text3 !== null) node.textContent = text3;
     for (const [key2, value] of Object.entries(attrs)) node.setAttribute(key2, value);
     return node;
@@ -490,9 +490,9 @@
   }
   async function refreshBadge(node) {
     clearTimeout(node.expiry);
-    const revision = ++node.revision;
+    const revision2 = ++node.revision;
     const store = driveStore();
-    const active = () => node.isConnected && revision === node.revision && store?.active() && store.farm === node.dataset.farm && node.closest("#drive-content");
+    const active = () => node.isConnected && revision2 === node.revision && store?.active() && store.farm === node.dataset.farm && node.closest("#drive-content");
     if (!active()) {
       node.replaceChildren();
       return;
@@ -537,6 +537,296 @@
     });
   }
 
+  // src/engine/rotational-shear-waterfall.js
+  var SHEAR_STAGE_MARKERS = { "#?": "UNSHEARED", "#G": "SHEARED_NEW_GROWTH", "#V": "SHEARED" };
+  function rotationalShearStage(row) {
+    const stage = row.shear_stage ?? row.SHEAR_STAGE;
+    const marker = String(row.desigitem ?? row.DESIGITEM ?? "").trim().toUpperCase();
+    return stage == null ? SHEAR_STAGE_MARKERS[marker] ?? "UNSHEARED" : stage;
+  }
+
+  // src/engine/nursery-flag-rules.js
+  var nurseryFlagColors = Object.freeze({
+    Orange: "#ffae62",
+    Green: "#8de5a1",
+    "Yellow and black": "#f6d543",
+    Blue: "#90c5ff",
+    White: "#ffffff",
+    Red: "#ff9999",
+    "Blue and white polka dots": "#a8d2ff",
+    Yellow: "#fff197",
+    Purple: "#dbb3ff"
+  });
+  var seasonOrder = ["U1", "U2", "U3", "F1", "S1"];
+  var upgradeColors = { U1: "Blue and white polka dots", U2: "Yellow", U3: "Purple" };
+  var shearColors = { UNSHEARED: "Blue", SHEARED_NEW_GROWTH: "White", SHEARED: "Red" };
+  var legacyStages = { SHEARED_FLUSHING: "SHEARED_NEW_GROWTH", SHEARED: "SHEARED" };
+  function seasonCode(value) {
+    const code = String(value ?? "").trim().toUpperCase().replace(/^(?:\d{2}|\d{4})\s*\.\s*/, "");
+    return code === "S" || code === "F" ? code + "1" : code;
+  }
+  function salesYear(value) {
+    const code = String(value ?? "").trim().replace(/\.0+$/, "");
+    if (/^\d{4}$/.test(code)) return Number(code);
+    return /^\d{1,2}$/.test(code) && Number(code) > 0 ? 2e3 + Number(code) : NaN;
+  }
+  function isShift(row) {
+    return [row.shift, row.desigitem ?? row.DESIGITEM, row.desigloc ?? row.DESIGLOC].some((value) => value === true || /(?:^|\W)(?:SHIFT|SHFT)(?:\W|$)/i.test(String(value ?? "")));
+  }
+  function resolveNurseryFlagColor(row, settings) {
+    const season = seasonCode(row.season ?? row.SEASON);
+    if (season === "X") return "Orange";
+    if (season === "Y") return "Green";
+    if (!(salesYear(row.salesYear ?? row.saleyear ?? row.SALEYEAR ?? row.SALESYEAR) <= salesYear(settings.salesYear))) return "";
+    if (isShift(row)) return "Yellow and black";
+    const rank = seasonOrder.indexOf(season);
+    if (rank < 0 || rank > seasonOrder.indexOf(seasonCode(settings.seasonCode))) return "";
+    const shear = row.shear_status ?? row.SHEAR_STATUS;
+    const stage = rotationalShearStage({ ...row, shear_stage: row.shear_stage ?? row.SHEAR_STAGE ?? legacyStages[shear] });
+    return upgradeColors[season] ?? shearColors[stage] ?? "";
+  }
+  function driveFlagRowId(row) {
+    return String(row.unique_id ?? row.UNIQUE_ID ?? "").trim();
+  }
+  function matchesNurseryFlag(flags, selection) {
+    if (!selection) return true;
+    if (selection === "ta") return flags?.ta_list_queued === true;
+    const color = flags?.dead_pulled_flag_color;
+    return Object.hasOwn(nurseryFlagColors, color) && (selection === "flagged" || color === selection);
+  }
+  function expectedDriveFlagState(flags, action, color) {
+    if (action === "queue") return { color: flags?.dead_pulled_flag_color || "Orange", queued: true };
+    const queued = flags?.ta_list_queued === true;
+    if (action === "clear") return { color: null, queued };
+    if (action === "flag" && Object.hasOwn(nurseryFlagColors, color)) return { color, queued };
+    throw Error("Select a valid nursery flag color.");
+  }
+
+  // src/services/drive-nursery-flag-transport.js
+  var pageSize = 200;
+  async function callDriveFlagRpc(farm, name, args, signal) {
+    const { client, owner } = await requireBloomscapesSession();
+    if (getBloomscapesFarm() !== farm) throw Error("The Drive farm changed.");
+    const result = bloomscapesData(await client.rpc(name, { p_farm: farm, ...args }).abortSignal(signal));
+    await requireBloomscapesOwner(owner);
+    if (getBloomscapesFarm() !== farm) throw Error("The Drive farm changed.");
+    return result;
+  }
+  async function readDriveNurseryFlags(farm, signal) {
+    const records = /* @__PURE__ */ new Map();
+    let after = "";
+    for (; ; ) {
+      const page = await callDriveFlagRpc(farm, "gnc_drive_nursery_flags_read", { p_after: after }, signal);
+      if (!Array.isArray(page) || page.length > pageSize) throw Error("Invalid Drive flag page.");
+      for (const { unique_id, drive_flag_metadata } of page) {
+        if (!unique_id || records.has(unique_id) || drive_flag_metadata?.row_id !== unique_id) {
+          throw Error("Invalid Drive flag identity.");
+        }
+        records.set(unique_id, drive_flag_metadata);
+      }
+      if (page.length < pageSize) return records;
+      after = page.at(-1).unique_id;
+    }
+  }
+  async function saveDriveNurseryFlag({ farm, id, action, color, prior, actor }) {
+    const expected = expectedDriveFlagState(prior, action, color);
+    const receipt = await callDriveFlagRpc(farm, "gnc_drive_nursery_flag_write", {
+      p_uid: id,
+      p_action: action,
+      p_color: color ?? null,
+      p_revision: prior?.revision ?? null
+    }, AbortSignal.timeout(8e3));
+    const flagActor = action === "flag" ? actor : prior?.dead_pulled_by ?? actor;
+    if (receipt?.row_id !== id || receipt.farm !== farm || !receipt.revision || receipt.dead_pulled_flag_color !== expected.color || receipt.ta_list_queued !== expected.queued || expected.color && (!receipt.dead_pulled_at || receipt.dead_pulled_by !== flagActor) || expected.queued && (!receipt.ta_list_queued_at || receipt.ta_list_queued_by !== (prior?.ta_list_queued_by ?? actor))) {
+      throw Error("The Drive flag receipt did not match the selected row.");
+    }
+    return receipt;
+  }
+
+  // src/views/drive/drive-nursery-flags.js
+  var tag2 = "bloomscapes-nursery-flag";
+  var mounted2 = /* @__PURE__ */ new Set();
+  var options = [
+    ["", "All Rows"],
+    ["flagged", "Dead Pulled & Flagged (Any Color)"],
+    ["ta", "In TA List"],
+    ...Object.keys(nurseryFlagColors).map((color) => [color, color])
+  ];
+  var session2;
+  var revision = 0;
+  function driveFlagSession() {
+    if (!nativeAuthSessionActive || isBloomscapesDriveTour()) return null;
+    const farm = getBloomscapesFarm();
+    const key2 = JSON.stringify([getSupabaseReadIdentityScope(), farm]);
+    if (session2?.key === key2) return session2;
+    session2 = { key: key2, farm, actor: currentUser, filter: "", records: /* @__PURE__ */ new Map(), pending: /* @__PURE__ */ new Set(), revision: ++revision };
+    return session2;
+  }
+  function selectOptions(values2, selected) {
+    return values2.map(([key2, label]) => '<option value="' + key2 + '"' + (key2 === selected ? " selected" : "") + ">" + label + "</option>").join("");
+  }
+  function paintFlags(state) {
+    state.revision = ++revision;
+    for (const card of mounted2) card.paint?.();
+    if (state.filter && isViewVisible("drive")) renderDrive();
+  }
+  async function loadFlags(state) {
+    if (state.reading || state.pending.size || Date.now() < (state.readAfter ?? 0)) return;
+    state.reading = true;
+    state.readAfter = Date.now() + 3e4;
+    try {
+      const flags = await readDriveNurseryFlags(state.farm, AbortSignal.timeout(8e3));
+      if (driveFlagSession() !== state) return;
+      state.records = flags;
+      state.ready = true;
+      state.failed = false;
+    } catch {
+      if (driveFlagSession() !== state) return;
+      state.failed = true;
+      showToast("Drive flags unavailable", "Select the filter again to retry loading flag status.", true);
+    } finally {
+      state.reading = false;
+      if (driveFlagSession() === state && !state.failed) paintFlags(state);
+    }
+  }
+  function mountFlagFilter() {
+    const rail = document.getElementById("drive-toolbar-rail");
+    if (!rail) return;
+    let control2 = rail.querySelector("[data-drive-nursery-filter]");
+    const state = driveFlagSession();
+    if (!state) {
+      if (control2) control2.hidden = true;
+      if (!nativeAuthSessionActive || isBloomscapesDriveTour()) session2 = null;
+      return;
+    }
+    if (!control2) {
+      control2 = document.createElement("select");
+      control2.dataset.driveNurseryFilter = "";
+      control2.setAttribute("aria-label", "Dead Pulled / Flagged");
+      control2.title = "Dead Pulled / Flagged";
+      control2.className = "mobile-office-section";
+      control2.onchange = () => changeFlagFilter(control2.value);
+      rail.append(control2);
+    }
+    control2.hidden = false;
+    if (control2.dataset.owner !== state.key) {
+      control2.innerHTML = selectOptions(options, state.filter);
+      control2.dataset.owner = state.key;
+    }
+    void loadFlags(state);
+  }
+  function changeFlagFilter(value) {
+    const state = driveFlagSession();
+    if (!state) return;
+    state.filter = value;
+    if (state.failed) state.readAfter = 0;
+    renderDrive();
+  }
+  function flagRows(rows) {
+    const state = driveFlagSession();
+    if (!state?.filter) return rows;
+    return getCanonicalDriveProjection(rows, flagSignature(), () => rows.filter((row) => matchesNurseryFlag(state.records.get(driveFlagRowId(row)), state.filter)));
+  }
+  function flagSignature() {
+    const state = driveFlagSession();
+    return state?.filter ? JSON.stringify(["drive-nursery-filter", state.revision, state.filter]) : "";
+  }
+  function flagCardMarkup(row, canEdit) {
+    const state = driveFlagSession();
+    const id = driveFlagRowId(row);
+    if (!state || !id || bloomscapesRowFarm(row, state.farm) !== state.farm) return "";
+    const color = resolveNurseryFlagColor(row, getCurrentAppSeasonSettings());
+    return "<" + tag2 + ' class="flex flex-wrap items-center gap-2" data-id="' + encodeURIComponent(id).replaceAll("'", "%27") + '" data-farm="' + state.farm + '" data-color="' + color + '" data-edit="' + Number(canEdit) + '"></' + tag2 + ">";
+  }
+  function flagBadge(color) {
+    return '<span class="app-drive-card-source-chip" style="color:#17251c;background:' + nurseryFlagColors[color] + '">&#x1F6A9; Dead Pulled &middot; ' + color + "</span>";
+  }
+  function flagButton(action, label) {
+    return '<button class="rounded border px-2 py-1" type="button" data-flag-action="' + action + '">' + label + "</button>";
+  }
+  function flagEditor(color) {
+    const values2 = [["", "Choose a color"], ...Object.keys(nurseryFlagColors).map((name) => [name, name])];
+    return '<select aria-label="Nursery flag color">' + selectOptions(values2, color) + "</select>" + flagButton("flag", "Save Flag") + flagButton("cancel", "Cancel");
+  }
+  var DriveNurseryFlag = class extends HTMLElement {
+    connectedCallback() {
+      mounted2.add(this);
+      this.onclick = (event) => this.command(event);
+      this.onkeydown = (event) => event.stopPropagation();
+      this.paint();
+    }
+    disconnectedCallback() {
+      mounted2.delete(this);
+    }
+    paint() {
+      const state = driveFlagSession();
+      const id = decodeURIComponent(this.dataset.id);
+      if (!state || state.farm !== this.dataset.farm) {
+        this.replaceChildren();
+        return;
+      }
+      const flags = state.records.get(id);
+      const color = flags?.dead_pulled_flag_color;
+      const badge = matchesNurseryFlag(flags, "flagged") ? flagBadge(color) : "";
+      const ta = flags?.ta_list_queued ? '<span class="app-drive-card-source-chip">Queued &middot; TA List</span>' : "";
+      const disabled = this.dataset.edit !== "1" || !state.ready || state.pending.has(id) || state.reading;
+      let actions = "";
+      if (!disabled) {
+        actions = this.editing ? flagEditor(color ?? this.dataset.color) : flagButton("edit", color ? "Change Flag" : "Dead Pulled / Flag");
+        if (color && !this.editing) actions += flagButton("clear", "Clear Flag");
+        if (!flags?.ta_list_queued && !this.editing) actions += flagButton("queue", "+ Add to TA List");
+      }
+      const chosen = this.querySelector("select")?.value;
+      this.innerHTML = badge + ta + actions;
+      const picker = this.querySelector("select");
+      if (picker && chosen != null) picker.value = chosen;
+    }
+    command(event) {
+      event.stopPropagation();
+      const action = event.target.closest("[data-flag-action]")?.dataset.flagAction;
+      if (!action) return;
+      if (action === "edit" || action === "cancel") {
+        this.editing = action === "edit";
+        this.paint();
+        if (this.editing) this.querySelector("select")?.focus();
+        return;
+      }
+      const color = action === "flag" ? this.querySelector("select")?.value : void 0;
+      if (action === "flag" && !color) {
+        this.querySelector("select")?.focus();
+        return;
+      }
+      this.editing = false;
+      this.querySelector("select")?.remove();
+      void this.save(action, color);
+    }
+    async save(action, color) {
+      const state = driveFlagSession();
+      const id = decodeURIComponent(this.dataset.id);
+      if (!state?.ready || state.farm !== this.dataset.farm || state.pending.has(id) || state.reading || this.dataset.edit !== "1") return;
+      state.pending.add(id);
+      this.paint();
+      try {
+        const command2 = { farm: state.farm, id, action, color, actor: state.actor, prior: state.records.get(id) };
+        const receipt = await saveDriveNurseryFlag(command2);
+        if (driveFlagSession() !== state) return;
+        state.records.set(id, receipt);
+      } catch {
+        if (driveFlagSession() !== state) return;
+        state.readAfter = 0;
+        showToast("Drive flag needs refresh", "The change could not be confirmed. Refreshing flag status.", true);
+      } finally {
+        state.pending.delete(id);
+        if (driveFlagSession() === state) {
+          paintFlags(state);
+          if (!state.readAfter) void loadFlags(state);
+        }
+      }
+    }
+  };
+  customElements.define(tag2, DriveNurseryFlag);
+  window.GncDriveNurseryFlags = { mount: mountFlagFilter, markup: flagCardMarkup, scope: flagRows, signature: flagSignature };
+
   // src/core/prod-schedule-snapshot.js
   var verifiedScheduleFreshMs = 3e4;
   function current(port, scope2, signal) {
@@ -552,10 +842,10 @@
     const result = await fetchPages(port, farm, signal, prior?.revision);
     current(port, scope2, signal);
     if (entry.snapshot !== prior) return entry.snapshot ?? result;
-    const { revision } = result;
-    if (result.unchanged && prior?.revision === revision) return prior;
-    if (!Array.isArray(result.rows) || !/^[0-9a-f]{32}$/.test(revision)) throw Error("Schedule snapshot was not confirmed.");
-    const snapshot = { ...result, revision, key: key2, farm };
+    const { revision: revision2 } = result;
+    if (result.unchanged && prior?.revision === revision2) return prior;
+    if (!Array.isArray(result.rows) || !/^[0-9a-f]{32}$/.test(revision2)) throw Error("Schedule snapshot was not confirmed.");
+    const snapshot = { ...result, revision: revision2, key: key2, farm };
     entry.snapshot = snapshot;
     void port.scheduleStore.save(key2, snapshot);
     return snapshot;
@@ -580,10 +870,10 @@
     });
     return flight.promise;
   }
-  async function readDurableSchedule(input2, entry, options) {
+  async function readDurableSchedule(input2, entry, options2) {
     const { port, scope: scope2, signal, farm, key: key2 } = input2;
     current(port, scope2, signal);
-    if (!entry.snapshot && !options.refresh) {
+    if (!entry.snapshot && !options2.refresh) {
       entry.restoring ??= restore(port.scheduleStore, key2, farm).finally(() => {
         entry.restoring = null;
       });
@@ -592,17 +882,17 @@
       entry.snapshot ??= saved2;
     }
     const saved = entry.snapshot;
-    if (!options.refresh && saved?.revision && entry.freshUntil > Date.now()) return { ...saved, source: "cache" };
+    if (!options2.refresh && saved?.revision && entry.freshUntil > Date.now()) return { ...saved, source: "cache" };
     const flight = refresh(input2, entry);
-    if (!saved || options.refresh) {
+    if (!saved || options2.refresh) {
       const page = await flight;
       current(port, scope2, signal);
       return page;
     }
     void flight.then((page) => {
-      if (page !== saved && !signal?.aborted && port.readScope() === scope2) options.changed?.(page);
+      if (page !== saved && !signal?.aborted && port.readScope() === scope2) options2.changed?.(page);
     }).catch((error) => {
-      if (!signal?.aborted && port.readScope() === scope2) options.onError?.(error);
+      if (!signal?.aborted && port.readScope() === scope2) options2.onError?.(error);
     });
     return { ...saved, source: "cache" };
   }
@@ -654,7 +944,7 @@
     const scope2 = port.readScope();
     const rows = [];
     const seen = /* @__PURE__ */ new Set();
-    let revision;
+    let revision2;
     for (let offset = 0; offset != null; ) {
       validateFarmScope(port, scope2, signal);
       const request = { action: "staging_schedule_read", relation, warehouseid: farm, offset, full_list: true, farm_snapshot: true };
@@ -663,13 +953,13 @@
       validateFarmScope(port, scope2, signal);
       if (page?.ok !== true || page.farm !== farm || !/^[0-9a-f]{32}$/.test(page.revision)) throw invalidFarmSchedule();
       if (page.unchanged === true && offset === 0 && request.if_revision === page.revision) return { unchanged: true, revision: page.revision };
-      revision ??= page.revision;
+      revision2 ??= page.revision;
       const next = page.next_offset;
-      if (page.offset !== offset || revision !== page.revision || !Array.isArray(page.data) || page.data.length > farmSnapshotPageSize || !page.shift_locations || typeof page.shift_locations !== "object" || next !== null && (next !== offset + farmSnapshotPageSize || page.data.length !== farmSnapshotPageSize)) throw invalidFarmSchedule();
+      if (page.offset !== offset || revision2 !== page.revision || !Array.isArray(page.data) || page.data.length > farmSnapshotPageSize || !page.shift_locations || typeof page.shift_locations !== "object" || next !== null && (next !== offset + farmSnapshotPageSize || page.data.length !== farmSnapshotPageSize)) throw invalidFarmSchedule();
       addScheduleRows(rows, seen, page, farm);
       offset = next;
     }
-    return { rows, revision, source: "network" };
+    return { rows, revision: revision2, source: "network" };
   }
 
   // src/engine/prod-schedule-formulas.js
@@ -1284,10 +1574,10 @@
       throw new RangeError("Use a staging schedule division ID (10, 20, 40 or 60).");
     }
   }
-  function readDivisionSchedule(port, warehouseId, { schedLineId, ...options } = {}) {
+  function readDivisionSchedule(port, warehouseId, { schedLineId, ...options2 } = {}) {
     assertScheduleDivision(warehouseId);
     return readStagingSchedulePage(port, DIVISIONS[warehouseId], {
-      ...options,
+      ...options2,
       warehouseid: warehouseId,
       sched_line_id: schedLineId
     });
@@ -1328,12 +1618,12 @@
       if (entry.flight === flight) entry.flight = null;
     }
   }
-  async function readFullFarmSchedule(port, farm, options = {}) {
-    const { signal, refresh: refresh3 } = options;
+  async function readFullFarmSchedule(port, farm, options2 = {}) {
+    const { signal, refresh: refresh3 } = options2;
     const scope2 = requireFarmScope(port, farm, signal);
     const entry = retainFarmEntry(JSON.stringify([scope2, farm]));
     const snapshotPort = port.snapshotRead || port;
-    if (snapshotPort.scheduleStore) return readDurableSchedule({ port: snapshotPort, farm, scope: scope2, signal, key: "schedule-v109:" + scope2, fetchPages: (activePort, activeFarm, activeSignal, revision) => fetchCompleteScheduleFarm(activePort, DIVISIONS[activeFarm], activeFarm, activeSignal, revision, true) }, entry, options);
+    if (snapshotPort.scheduleStore) return readDurableSchedule({ port: snapshotPort, farm, scope: scope2, signal, key: "schedule-v109:" + scope2, fetchPages: (activePort, activeFarm, activeSignal, revision2) => fetchCompleteScheduleFarm(activePort, DIVISIONS[activeFarm], activeFarm, activeSignal, revision2, true) }, entry, options2);
     if (!refresh3 && entry.snapshot && Date.now() < entry.freshUntil) return { ...entry.snapshot, source: "cache" };
     if (entry.flight?.port === port && entry.flight.signal === signal && !signal?.aborted) return entry.flight.promise;
     const flight = { port, signal };
@@ -1351,21 +1641,21 @@
     entry.freshUntil = Date.now() + snapshotFreshMs;
     return visible;
   }
-  function readProvisionalAliases(port, warehouseId, options) {
-    return readDivisionSchedule(port, warehouseId, { ...options, provisional: true });
+  function readProvisionalAliases(port, warehouseId, options2) {
+    return readDivisionSchedule(port, warehouseId, { ...options2, provisional: true });
   }
-  function readReconcileIssues(port, { warehouseId, status = "OPEN", ...options } = {}) {
+  function readReconcileIssues(port, { warehouseId, status = "OPEN", ...options2 } = {}) {
     if (warehouseId !== void 0) assertScheduleDivision(warehouseId);
     if (!["OPEN", "RESOLVED", "IGNORED"].includes(status)) throw new Error("Unknown schedule issue status.");
     return readStagingSchedulePage(port, "gnc_00_core_schedule_reconcile_issues", {
-      ...options,
+      ...options2,
       warehouseid: warehouseId,
       issue_status: status
     });
   }
-  async function executePlanting(call, port, args, options) {
-    const scope2 = requireFarmScope(port, args.p_farm, options?.signal);
-    const receipt = await call(args, options);
+  async function executePlanting(call, port, args, options2) {
+    const scope2 = requireFarmScope(port, args.p_farm, options2?.signal);
+    const receipt = await call(args, options2);
     if (requireFarmScope(port, args.p_farm) !== scope2) throw new Error("Planting account changed.");
     verifyPlantingResponse(receipt, args);
     if (receipt.preview || args.p_command === "plant_context") return receipt;
@@ -1378,9 +1668,9 @@
     }
     return receipt;
   }
-  async function reactivateScheduleShift(call, port, farm, line, options) {
-    const scope2 = requireFarmScope(port, farm, options?.signal);
-    const receipt = await call({ p_command: "reactivate_shift", p_farm: farm, p_line: line }, options);
+  async function reactivateScheduleShift(call, port, farm, line, options2) {
+    const scope2 = requireFarmScope(port, farm, options2?.signal);
+    const receipt = await call({ p_command: "reactivate_shift", p_farm: farm, p_line: line }, options2);
     if (scope2 !== requireFarmScope(port, farm) || receipt?.farm !== farm || receipt.line !== line || !Number.isInteger(receipt.reactivated_sources) || receipt.reactivated_sources < 0) {
       throw new Error("Shift reactivation receipt did not match the requested line.");
     }
@@ -1393,9 +1683,9 @@
     entry.snapshot = { ...entry.snapshot, revision: null, rows: entry.snapshot.rows.map((row) => ids.has(row.sched_line_id) ? { ...row, ...confirmedRoute(row, receipt), locationcode: receipt.block } : row) };
   }
   function plantingOperation(call, command2, port) {
-    return async (args, options) => {
+    return async (args, options2) => {
       assertScheduleDivision(args.p_farm);
-      const receipt = await call({ ...args, p_command: command2 }, options);
+      const receipt = await call({ ...args, p_command: command2 }, options2);
       if (command2 === "read") {
         const validFarm = Array.isArray(receipt) && receipt.every((row) => row?.farmCode === farmCodes[args.p_farm]);
         if (!validFarm) throw new Error("Planting profiles response contains an invalid farm.");
@@ -1408,19 +1698,19 @@
       return receipt;
     };
   }
-  function readPlantingInventory(call, farm, filter, options) {
+  function readPlantingInventory(call, farm, filter, options2) {
     assertScheduleDivision(farm);
     const selection = filter.items ? { p_items: filter.items } : { p_block: filter.alpha + filter.number };
-    return call({ p_farm: farm, p_command: "inventory", ...selection }, options).then((lots) => {
+    return call({ p_farm: farm, p_command: "inventory", ...selection }, options2).then((lots) => {
       if (!Array.isArray(lots) || lots.some((lot) => !lot?.uniqueId || lot.farmCode !== farmCodes[farm])) {
         throw new Error("Planting inventory response has an invalid farm or lot.");
       }
       return lots;
     });
   }
-  async function savePlantingType(call, port, args, options) {
+  async function savePlantingType(call, port, args, options2) {
     assertScheduleDivision(args.p_farm);
-    const receipt = await call({ ...args, p_command: "type" }, options);
+    const receipt = await call({ ...args, p_command: "type" }, options2);
     if (receipt?.ok !== true || receipt.commandId !== args.p_client_op_id || receipt.farm !== args.p_farm || receipt.line !== args.p_line || receipt.type !== args.p_type || !receipt.updatedBy || !receipt.updatedAt) {
       throw new Error("Planting type receipt does not match the submitted command.");
     }
@@ -1439,7 +1729,7 @@
     return receipt;
   }
   function createProdScheduleApi(port) {
-    const read = (relation, options) => readStagingSchedulePage(port, relation, options);
+    const read = (relation, options2) => readStagingSchedulePage(port, relation, options2);
     const rpc = (name, required, optional) => bindStagingScheduleRpc(port, name, required, optional);
     const planting = rpc(
       "staging_planting_ops_v1",
@@ -1538,13 +1828,13 @@
     gnc_00_core_container_calcs: "gnc_00_core_container_calcs",
     gnc_00_core_item_demand_weights: "gnc_00_core_item_demand_weights"
   });
-  function readWeather(port, { station, ...options } = {}) {
+  function readWeather(port, { station, ...options2 } = {}) {
     if (station !== void 0 && !STATIONS.includes(station)) throw new Error("Unknown staging weather station.");
-    return readStagingSchedulePage(port, "ph_weather_daily", { ...options, station });
+    return readStagingSchedulePage(port, "ph_weather_daily", { ...options2, station });
   }
-  function readMaster(port, relation, options) {
+  function readMaster(port, relation, options2) {
     if (!Object.hasOwn(MASTER_TABLES, relation)) throw new Error("Unknown staging master relation.");
-    return readStagingSchedulePage(port, relation, options);
+    return readStagingSchedulePage(port, relation, options2);
   }
   function bindMasterRealtime(port, dispatch) {
     if (!port.realtime) return () => {
@@ -1583,10 +1873,10 @@
   function bindRotationalShearCommand(port, command2, additionalRequired = [], optional = []) {
     const locationKeys = ["p_warehouseid", "p_itemcode", "p_locationcode"];
     const send = bindStagingScheduleRpc(port, command2, ["p_client_op_id", ...locationKeys, ...additionalRequired], optional);
-    return async (input2, options) => {
+    return async (input2, options2) => {
       const { allowReviewSpill = false, ...submitted } = input2 ?? {};
       if (additionalRequired.length) submitted.p_allow_review_spill ??= allowReviewSpill;
-      const receipt = await send(submitted, options);
+      const receipt = await send(submitted, options2);
       const keys = ["p_client_op_id", ...locationKeys];
       if (keys.some((key2) => submitted[key2] !== receipt?.[key2.slice(2)])) {
         throw new Error("Rotational shear did not return a matching location receipt.");
@@ -1602,11 +1892,11 @@
       args,
       alias ? [] : ["p_expected_updated_at"]
     );
-    return async (input2, options) => {
+    return async (input2, options2) => {
       const operationId = input2?.p_client_op_id;
       const relation = alias ? "ph_customer_consignee_sales_reps" : input2?.p_relation;
       const keys = structuredClone(alias ? { warehouseid: input2?.p_warehouseid, source_key: input2?.p_source_key } : input2?.p_key);
-      const receipt = await write(input2, options);
+      const receipt = await write(input2, options2);
       if (receipt?.client_op_id !== operationId || receipt?.relation !== relation || !receipt.row || !keys || Object.entries(keys).some(([key2, value]) => receipt.row[key2] !== value) || alias && (!Number.isSafeInteger(receipt.bound_count) || receipt.bound_count < 1 || receipt.bound_count !== receipt.sched_line_ids?.length)) {
         throw new Error("Master lookup write did not return a matching receipt.");
       }
@@ -1614,7 +1904,7 @@
     };
   }
   function createCropGddAndReservesApi(port) {
-    const read = (relation, options) => readStagingSchedulePage(port, relation, options);
+    const read = (relation, options2) => readStagingSchedulePage(port, relation, options2);
     return Object.freeze({
       readWeather: readWeather.bind(null, port),
       readHoldLearning: read.bind(null, "ph_hold_learning_profiles"),
@@ -1761,9 +2051,9 @@
   function createProdScheduleWorkspaceApi(native, farm, current2) {
     if (!farmNames.has(farm)) throw new RangeError("Unknown Production Schedule farm.");
     const owner = JSON.stringify([native.owner, native.username, farm]);
-    const postAppFunction = (body, options) => native.send(
+    const postAppFunction = (body, options2) => native.send(
       body.action === "staging_schedule_read" ? { ...body, farm } : body,
-      options
+      options2
     );
     const port = { readScope: () => current2() ? owner : "", postAppFunction };
     port.snapshotRead = {
@@ -1776,8 +2066,8 @@
     return {
       port,
       api: {
-        readSchedule: (options) => schedule.readSchedule(farm, options),
-        readTable: (relation, options) => readStagingSchedulePage(port, relation, options),
+        readSchedule: (options2) => schedule.readSchedule(farm, options2),
+        readTable: (relation, options2) => readStagingSchedulePage(port, relation, options2),
         saveMasterLookupRow: masters.saveMasterLookupRow,
         bindProvisionalCustomerAlias: masters.bindProvisionalCustomerAlias
       },
@@ -2090,20 +2380,20 @@
     };
   }
   async function preview2(s) {
-    const revision = ++s.revision;
+    const revision2 = ++s.revision;
     s.confirm.disabled = true;
     s.status.textContent = "Checking DriveAround row\u2026";
     try {
       const args = argumentsFor(s);
       const result = await command(s, "plant_preview", args);
-      if (!alive(s) || revision !== s.revision) return;
+      if (!alive(s) || revision2 !== s.revision) return;
       s.preview = { ...args, p_expected_price: result.headers.listprice };
       s.fields.replaceChildren();
       for (const [key2, value] of driveHeaderPreview(result)) appendProdScheduleElement(s.fields, "li", key2 + " \xB7 " + value);
       s.confirm.disabled = false;
       s.status.textContent = "Review the new DriveAround row and confirm.";
     } catch (error) {
-      if (alive(s) && revision === s.revision) s.status.textContent = error.message;
+      if (alive(s) && revision2 === s.revision) s.status.textContent = error.message;
     }
   }
   async function record(s) {
@@ -2360,8 +2650,8 @@
       p_group_qty: plan.group_planned_qty
     };
   }
-  async function submitCf(api, args, options) {
-    const receipt = await api.applyCfChange(args, options);
+  async function submitCf(api, args, options2) {
+    const receipt = await api.applyCfChange(args, options2);
     if (receipt?.planting_group_uid !== args.p_planting_group_uid || receipt.cf_number !== args.p_cf_number || receipt.group_planned_qty !== args.p_group_qty) {
       throw new Error("The CF receipt does not match the change.");
     }
@@ -2385,9 +2675,9 @@
     return {
       rows: projected,
       delta: cf.delta,
-      submit: (options) => {
+      submit: (options2) => {
         if (!scope2 || scope2 !== port.readScope()) throw new Error("The active staging access scope changed.");
-        return submitCf(api, args, options);
+        return submitCf(api, args, options2);
       }
     };
   }
@@ -2415,8 +2705,8 @@
   }
 
   // src/views/prod-schedule-row-editor.js
-  function appendProdScheduleElement(parent, tag2, text3 = "") {
-    const element2 = parent.ownerDocument.createElement(tag2);
+  function appendProdScheduleElement(parent, tag3, text3 = "") {
+    const element2 = parent.ownerDocument.createElement(tag3);
     element2.textContent = text3;
     parent.append(element2);
     return element2;
@@ -2457,7 +2747,7 @@
     if (!current2() || save.disabled) return;
     const key2 = JSON.stringify(values2);
     if (state.operation?.key !== key2) state.operation = { key: key2, id: crypto.randomUUID() };
-    const revision = state.revision;
+    const revision2 = state.revision;
     save.disabled = true;
     editor.status.textContent = "Saving\u2026";
     try {
@@ -2465,7 +2755,7 @@
       if (!current2()) return;
       state.operation = null;
       publish(receipt);
-      finishScheduleSave(editor, revision === state.revision);
+      finishScheduleSave(editor, revision2 === state.revision);
     } catch (error) {
       if (editor.dialog.open && current2()) editor.status.textContent = error.message;
     } finally {
@@ -3152,9 +3442,9 @@
   function bindAlias(editor, context, row) {
     const alias = scheduleInput(editor.form, "Provisional customer alias", "text", "", true);
     alias.maxLength = 120;
-    let revision = row.updated_at;
+    let revision2 = row.updated_at;
     const save = createScheduleSave(editor, context.current, (receipt) => {
-      revision = receipt.row.updated_at;
+      revision2 = receipt.row.updated_at;
       context.confirmed(receipt);
     });
     editor.form.onsubmit = (event) => {
@@ -3168,7 +3458,7 @@
         p_warehouseid: context.farm,
         p_source_key: row.source_key,
         p_alias: shorthand,
-        p_expected_updated_at: revision
+        p_expected_updated_at: revision2
       };
       void save(args, (id) => context.api.bindProvisionalCustomerAlias({ ...args, p_client_op_id: id }));
     };
@@ -3608,12 +3898,12 @@
   async function loadPlantingLots(api, farm, block, demand, signal) {
     const [, alpha, blockNo] = /^([A-Z]+)(\d+[A-Z]?)$/.exec(block) ?? [];
     if (!alpha) return [];
-    const options = { signal };
-    const local = await api.readPlantingInventory(farm, { alpha, number: blockNo }, options);
+    const options2 = { signal };
+    const local = await api.readPlantingInventory(farm, { alpha, number: blockNo }, options2);
     const items = [...new Set([...local.map((row) => row.itemcode), ...demand.map((row) => row.shiftFromItemcode)].filter(Boolean))];
     const byId = new Map(local.map((row) => [row.uniqueId, row]));
     for (let start = 0; start < items.length; start += 20) {
-      const matching = await api.readPlantingInventory(farm, { items: items.slice(start, start + 20) }, options);
+      const matching = await api.readPlantingInventory(farm, { items: items.slice(start, start + 20) }, options2);
       for (const row of matching) byId.set(row.uniqueId, row);
     }
     return [...byId.values()];
@@ -3787,14 +4077,14 @@
         const line = demandFor(row, ctx);
         const candidates = recommendPlantingBlocks(line.demand, [...profiles.values()], []);
         status.textContent = candidates.length ? "Available blocks" : "No compatible block with verified beds, water and exposure.";
-        const options = appendProdScheduleElement(card, "select");
-        options.setAttribute("aria-label", "Compatible block");
+        const options2 = appendProdScheduleElement(card, "select");
+        options2.setAttribute("aria-label", "Compatible block");
         for (const { block, bedsAvailable } of candidates) {
-          appendProdScheduleElement(options, "option", [block.block, bedsAvailable + " beds", block.waterUse, block.exposure, line.type].filter(Boolean).join(" \xB7 ")).value = block.block;
+          appendProdScheduleElement(options2, "option", [block.block, bedsAvailable + " beds", block.waterUse, block.exposure, line.type].filter(Boolean).join(" \xB7 ")).value = block.block;
         }
         const save = scheduleButton(card, "Confirm assignment");
         save.disabled = !candidates.length;
-        save.onclick = () => assign(row, ctx, options.value, save, status);
+        save.onclick = () => assign(row, ctx, options2.value, save, status);
       } catch (error) {
         status.textContent = error.message;
         button3.disabled = false;
@@ -4268,13 +4558,13 @@
     drawer.status.textContent = matrix.editable ? "" : "This account\u2019s Production Schedule permissions are fixed.";
   }
   async function loadDrawerMatrix(drawer) {
-    const revision = ++drawer.revision;
+    const revision2 = ++drawer.revision;
     drawer.status.textContent = "Loading permissions\u2026";
     try {
       const matrix = await drawer.api.read(drawer.username);
-      if (drawer.current() && revision === drawer.revision) renderDrawerFarms(drawer, matrix);
+      if (drawer.current() && revision2 === drawer.revision) renderDrawerFarms(drawer, matrix);
     } catch (error) {
-      if (drawer.current() && revision === drawer.revision) drawer.status.textContent = error.message;
+      if (drawer.current() && revision2 === drawer.revision) drawer.status.textContent = error.message;
     }
   }
   async function saveDrawerPermission(drawer, input2) {
@@ -4361,7 +4651,7 @@
       preview: preview3,
       farm,
       active,
-      send: (body, options) => postAppFunctionJson(APP_API_FUNCTION_URL, body, { ...options, timeoutMs: 15e3, label: "Production Schedule" })
+      send: (body, options2) => postAppFunctionJson(APP_API_FUNCTION_URL, body, { ...options2, timeoutMs: 15e3, label: "Production Schedule" })
     };
   }
   function canViewManagerSchedule() {
@@ -4452,8 +4742,8 @@
     lab_completed: "Record lab diagnosis"
   };
   var activePanels = /* @__PURE__ */ new WeakMap();
-  function element(parent, tag2, text3 = "") {
-    const node = parent.ownerDocument.createElement(tag2);
+  function element(parent, tag3, text3 = "") {
+    const node = parent.ownerDocument.createElement(tag3);
     node.textContent = text3;
     parent.append(node);
     return node;
@@ -4999,17 +5289,17 @@
       }
     }
   }
-  function issueFields(options, { label, initialCategory, initialNotes = "" }) {
+  function issueFields(options2, { label, initialCategory, initialNotes = "" }) {
     const group = el("fieldset", null, { class: "grower-issues" });
     const chips = el("div", null, { class: "grower-issue-chips" });
     const notes = el("div");
     const selected = new Set(initialCategory ? [initialCategory] : []);
-    const editors = new Map(options.map((category) => [category, field(
+    const editors = new Map(options2.map((category) => [category, field(
       category + " \u2014 " + label,
       el("textarea", initialNotes, { class: "input-field resize-y dark:bg-[var(--bg-surface)] dark:text-[var(--text-main)] dark:border-[var(--border-subtle)]", maxlength: "8000", rows: "3" })
     )]));
     group.append(el("legend", "Issue Category", { class: "grower-detail-micro text-[10px] font-bold text-gray-500 uppercase" }), chips, notes);
-    for (const category of options) {
+    for (const category of options2) {
       const chip = button(category, () => {
         if (initialCategory) return;
         if (selected.has(category)) selected.delete(category);
@@ -5024,7 +5314,7 @@
       editor.hidden = !selected.has(category);
       notes.append(editor);
     }
-    const values2 = () => options.filter((category) => selected.has(category)).map((category) => ({
+    const values2 = () => options2.filter((category) => selected.has(category)).map((category) => ({
       category,
       notes: editors.get(category).querySelector("textarea").value
     }));
@@ -5292,15 +5582,15 @@
   function reportsArea(service, active, edit2) {
     const history2 = el("details"), archive = el("div");
     let records = [];
-    const mounted2 = () => active() && history2.open;
+    const mounted3 = () => active() && history2.open;
     const draw = (host, row) => {
       const change = edit2 ? () => edit2(row, row) : null;
-      const card = inspectionCard(row, service.totals, service, mounted2, change);
+      const card = inspectionCard(row, service.totals, service, mounted3, change);
       deferCardLayout(card);
       host.append(card);
     };
     function paint2() {
-      if (mounted2()) hydrateFullList(archive, records, draw, { current: mounted2 });
+      if (mounted3()) hydrateFullList(archive, records, draw, { current: mounted3 });
       else {
         cancelListHydration(archive);
         archive.replaceChildren();
@@ -5318,7 +5608,7 @@
     const status = el("p", null, { role: "status" });
     const browse = el("div");
     const active = () => frame.isConnected && context.active();
-    let rows = [], revision = 0, groups = groupIndex(context.inventory());
+    let rows = [], revision2 = 0, groups = groupIndex(context.inventory());
     const filters = { category: "", year: "", size: "", history: false, matches: cropSearch("") };
     const filter = filterBar(filters, (changed) => {
       if (changed) void refresh3();
@@ -5355,9 +5645,9 @@
       reports.update(filterRows(rows, filters));
     }
     async function refresh3() {
-      const epoch = ++revision;
+      const epoch = ++revision2;
       status.textContent = "Loading Grower blocks\u2026";
-      const current2 = () => epoch === revision && active();
+      const current2 = () => epoch === revision2 && active();
       try {
         const [found] = await Promise.all([service.inspections(filters.history), loadInventory(context, current2)]);
         if (!current2()) return;
@@ -5406,7 +5696,7 @@
   }
 
   // src/engine/keyer-slip-pdf-engine.js
-  var pageSize = [612, 792];
+  var pageSize2 = [612, 792];
   var ascii = (value) => String(value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[·–—]/g, "-").replace(/[^\x20-\x7e]/g, "?");
   var pdfText = (value) => ascii(value).replace(/[\\()]/g, "\\$&");
   var rowFields = [
@@ -5461,7 +5751,7 @@
     for (const [index, slip] of slips.entries()) {
       const stream = keyerPageStream(slip);
       objects.push(
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + pageSize.join(" ") + "] /Resources << /Font << /F1 3 0 R >> >> /Contents " + (pageNumbers[index] + 1) + " 0 R >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + pageSize2.join(" ") + "] /Resources << /Font << /F1 3 0 R >> >> /Contents " + (pageNumbers[index] + 1) + " 0 R >>",
         "<< /Length " + stream.length + " >>\nstream\n" + stream + "endstream"
       );
     }

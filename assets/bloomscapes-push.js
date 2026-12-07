@@ -35,6 +35,7 @@ async function registerCurrentBloomscapesRadioDevice(options={}) {
     const saved=await bloomscapesRadioRpc(client,'gnc_register_walkie_push',{
         p_endpoint:data.endpoint,p_p256dh:data.keys.p256dh,p_auth:data.keys.auth,
         p_farm_code:farm,p_user_agent:navigator.userAgent});
+    if (saved === false) return false;
     if (saved!==true) throw Error('Radio notification registration was not confirmed.');
     return true;
 }
