@@ -884,7 +884,7 @@
     return window.GncDriveNurseryFlags;
   }
   function allowed() {
-    return nativeAuthSessionActive && !borrowedHelpPreview() && !isBloomscapesDriveTour() && canAccessView("request") && canAccessView("drive");
+    return nativeAuthSessionActive && !borrowedHelpPreview() && !isBloomscapesDriveTour() && canAccessView("request") && (canAccessView("drive") || isFullAppAdministrator());
   }
   function queueCount() {
     if (!allowed()) return null;
