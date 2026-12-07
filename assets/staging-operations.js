@@ -151,11 +151,11 @@
   }
   var permissionReads = /* @__PURE__ */ new WeakMap();
   async function requestPermissions(context) {
-    const { client, farm, active, pendingInventory } = context;
+    const { client, farm, active: active2, pendingInventory } = context;
     await pendingInventory?.();
-    if (!active()) throw new Error("The Grower session has changed.");
+    if (!active2()) throw new Error("The Grower session has changed.");
     const receipt = data(await client.rpc("staging_production_permissions_v1", { p_farm: farm }));
-    if (!active()) throw new Error("The Grower session has changed.");
+    if (!active2()) throw new Error("The Grower session has changed.");
     if (receipt?.farm_code !== farm || receipt.pest?.farm_code !== farm || !receipt.grower) {
       throw new Error("Production permissions did not confirm this farm.");
     }
@@ -239,9 +239,9 @@
     return { save, upload, photos };
   }
   function growerService(context) {
-    const { client, username, farm, active } = context;
+    const { client, username, farm, active: active2 } = context;
     function check() {
-      if (!active()) throw new Error("The Grower session has changed.");
+      if (!active2()) throw new Error("The Grower session has changed.");
     }
     const receipts = inspectionReceipts(client, username, farm, check);
     async function totals(block) {
@@ -266,14 +266,14 @@
   }
 
   // src/views/grower/grower-reports.js
-  function el(tag3, text3, attrs = {}) {
+  function el(tag3, text4, attrs = {}) {
     const node = document.createElement(tag3);
-    if (text3 !== void 0 && text3 !== null) node.textContent = text3;
+    if (text4 !== void 0 && text4 !== null) node.textContent = text4;
     for (const [key2, value] of Object.entries(attrs)) node.setAttribute(key2, value);
     return node;
   }
-  function button(text3, action) {
-    const node = el("button", text3, { type: "button" });
+  function button(text4, action) {
+    const node = el("button", text4, { type: "button" });
     node.onclick = action;
     return node;
   }
@@ -307,8 +307,8 @@
   }
   function blockOf(row) {
     const alpha = String(row.blockalpha ?? row.BLOCKALPHA ?? "").trim();
-    const number3 = String(row.blocknumber ?? row.BLOCKNUMBER ?? "").trim();
-    return alpha && number3 ? { alpha, number: number3, label: number3 + alpha } : null;
+    const number4 = String(row.blocknumber ?? row.BLOCKNUMBER ?? "").trim();
+    return alpha && number4 ? { alpha, number: number4, label: number4 + alpha } : null;
   }
   function filterRows(rows, filters, now = Date.now()) {
     return rows.filter((row) => (filters.history || Date.parse(row.expires_at) > now) && (!filters.category || row.category === filters.category) && (!filters.year || row.sale_year === filters.year) && (!filters.size || row.container_size === filters.size) && (!filters.matches || filters.matches(row, { alpha: row.blockalpha, number: row.blocknumber, label: row.block_label }))).sort((a, b) => Date.parse(b.inspected_at) - Date.parse(a.inspected_at) || a.id.localeCompare(b.id));
@@ -319,7 +319,7 @@
     if (!Array.isArray(scan.flags)) return "Scan unavailable";
     return scan.flags.length ? scan.flags.map((flag) => String(flag).replaceAll("_", " ")).join(", ") : "No visible signs flagged";
   }
-  async function addPhotos(section, row, service, active) {
+  async function addPhotos(section, row, service, active2) {
     const expires = Date.parse(row.expires_at);
     if (!row.photos?.length || expires <= Date.now()) return;
     section.append(el("h4", "Private Grower Photos"), el("h4", "AI Pest & Disease Scanner"));
@@ -332,7 +332,7 @@
     }
     try {
       const signed = await service.photos(row);
-      if (!active() || expires <= Date.now()) return;
+      if (!active2() || expires <= Date.now()) return;
       for (const record2 of signed) {
         if (!record2.signedUrl || record2.error) continue;
         figures.get(record2.path)?.prepend(el("img", null, { src: record2.signedUrl, alt: "Private grower photo", loading: "lazy", referrerpolicy: "no-referrer" }));
@@ -341,7 +341,7 @@
       section.append(el("p", "Private thumbnails could not be loaded."));
     }
   }
-  function inspectionCard(row, liveTotals, service, active, edit2, { showNotes = true } = {}) {
+  function inspectionCard(row, liveTotals, service, active2, edit2, { showNotes = true } = {}) {
     const card = el("article", null, { "data-inspection": row.id });
     const days = Math.ceil((Date.parse(row.expires_at) - Date.now()) / 864e5);
     card.append(
@@ -358,14 +358,14 @@
     const summary = el("div", "Loading live totals\u2026");
     card.append(summary);
     liveTotals(blockOf(row)).then((items) => {
-      if (!active()) return;
+      if (!active2()) return;
       const item = items.find((i) => i.itemcode === row.itemcode);
       summary.replaceChildren(metrics(item));
       if (!item) summary.append(el("small", "No current inventory for this block and item."));
     }).catch(() => {
       summary.textContent = "Live totals could not be loaded.";
     });
-    void addPhotos(card, row, service, active);
+    void addPhotos(card, row, service, active2);
     if (edit2) card.append(button("Edit", () => edit2(row)));
     return card;
   }
@@ -474,7 +474,7 @@
     store.badges = cache;
     return cache.pending;
   }
-  function paintBadge(node, rows, active) {
+  function paintBadge(node, rows, active2) {
     const current2 = rows.filter((row) => Date.parse(row.expires_at) > Date.now());
     const categories3 = [...new Set(current2.map((row) => row.category))];
     node.replaceChildren();
@@ -485,23 +485,23 @@
     node.append(label);
     const deadline = Math.min(...current2.map((row) => Date.parse(row.expires_at)));
     node.expiry = setTimeout(() => {
-      if (active()) paintBadge(node, current2, active);
+      if (active2()) paintBadge(node, current2, active2);
     }, Math.min(2147483647, Math.max(1, deadline - Date.now())));
   }
   async function refreshBadge(node) {
     clearTimeout(node.expiry);
     const revision2 = ++node.revision;
     const store = driveStore();
-    const active = () => node.isConnected && revision2 === node.revision && store?.active() && store.farm === node.dataset.farm && node.closest("#drive-content");
-    if (!active()) {
+    const active2 = () => node.isConnected && revision2 === node.revision && store?.active() && store.farm === node.dataset.farm && node.closest("#drive-content");
+    if (!active2()) {
       node.replaceChildren();
       return;
     }
     try {
       const index = await badgeIndex(store);
-      if (active()) paintBadge(node, index.get(decodeURIComponent(node.dataset.crop)) || [], active);
+      if (active2()) paintBadge(node, index.get(decodeURIComponent(node.dataset.crop)) || [], active2);
     } catch {
-      if (active()) node.replaceChildren();
+      if (active2()) node.replaceChildren();
     }
   }
   function growerBadgeMarkup(row) {
@@ -642,6 +642,24 @@
     }
     return receipt;
   }
+  async function confirmThrowawayRows(farm, actor, commandId, rows) {
+    const receipt = await callDriveFlagRpc(farm, "gnc_confirm_ta_list_v1", {
+      p_command: commandId,
+      p_rows: rows
+    }, AbortSignal.timeout(15e3));
+    const expected = new Map(rows.map((row) => [row.row_id, row]));
+    if (receipt?.farm !== farm || receipt.command_id !== commandId || !receipt.event_id || !Array.isArray(receipt.rows) || receipt.rows.length !== expected.size) {
+      throw Error("The TA List receipt did not match this submission.");
+    }
+    for (const row of receipt.rows) {
+      const prior = expected.get(row.row_id);
+      if (!prior || row.farm !== farm || row.ta_list_queued !== false || !row.revision || row.revision === prior.revision || row.confirmed_ta_qty !== prior.qty || row.submitted_by !== actor || !row.submitted_at) {
+        throw Error("The TA List receipt did not match the selected rows.");
+      }
+      expected.delete(row.row_id);
+    }
+    return receipt;
+  }
 
   // src/views/drive/drive-nursery-flags.js
   var tag2 = "bloomscapes-nursery-flag";
@@ -669,6 +687,7 @@
     state.revision = ++revision;
     for (const card of mounted2) card.paint?.();
     if (state.filter && isViewVisible("drive")) renderDrive();
+    window.dispatchEvent(new Event("bloomscapes-nursery-flags"));
   }
   async function loadFlags(state) {
     if (state.reading || state.pending.size || Date.now() < (state.readAfter ?? 0)) return;
@@ -825,7 +844,200 @@
     }
   };
   customElements.define(tag2, DriveNurseryFlag);
-  window.GncDriveNurseryFlags = { mount: mountFlagFilter, markup: flagCardMarkup, scope: flagRows, signature: flagSignature };
+  function loadThrowawayFlagSnapshot() {
+    const state = driveFlagSession();
+    if (state) void loadFlags(state);
+  }
+  function applyThrowawayFlagReceipt(state, commands, receipt) {
+    if (driveFlagSession() !== state) return;
+    const prior = new Map(commands.map((row) => [row.row_id, row.revision]));
+    for (const flags of receipt) {
+      if (state.records.get(flags.row_id)?.revision === prior.get(flags.row_id)) state.records.set(flags.row_id, flags);
+    }
+    paintFlags(state);
+  }
+  window.GncDriveNurseryFlags = {
+    mount: mountFlagFilter,
+    markup: flagCardMarkup,
+    scope: flagRows,
+    signature: flagSignature,
+    snapshot: driveFlagSession,
+    loadQueue: loadThrowawayFlagSnapshot,
+    applyQueueReceipt: applyThrowawayFlagReceipt,
+    orangeBadge: () => flagBadge("Orange")
+  };
+
+  // src/views/throwaway-queue.js
+  var natural = new Intl.Collator("en", { numeric: true });
+  var view;
+  function field2(row, key2) {
+    return String(row[key2] ?? row[key2.toLowerCase()] ?? "");
+  }
+  function throwawayBlock(row) {
+    const [alpha, number4] = field2(row, "LOCATIONCODE").toUpperCase().split(".");
+    return [field2(row, "BLOCKALPHA") || alpha, field2(row, "BLOCKNUMBER") || number4 || ""];
+  }
+  function sortThrowawayRows(rows) {
+    return rows.map((row) => ({ row, block: throwawayBlock(row) })).sort((a, b) => natural.compare(a.block[0], b.block[0]) || natural.compare(a.block[1], b.block[1]) || natural.compare(field2(a.row, "LOCATIONCODE"), field2(b.row, "LOCATIONCODE")) || natural.compare(driveFlagRowId(a.row), driveFlagRowId(b.row)));
+  }
+  function flagOwner() {
+    return window.GncDriveNurseryFlags;
+  }
+  function allowed() {
+    return nativeAuthSessionActive && !borrowedHelpPreview() && !isBloomscapesDriveTour() && canAccessView("request") && canAccessView("drive");
+  }
+  function queueCount() {
+    if (!allowed()) return null;
+    if (getCurrentVisibleViewId() === "request") flagOwner().loadQueue();
+    let count = 0;
+    for (const flags of flagOwner().snapshot()?.records.values() || []) count += Number(flags.ta_list_queued === true);
+    return count;
+  }
+  function active(state) {
+    return view === state && allowed() && activeReqTab === "ta-list" && state.host.isConnected && state.flags === flagOwner().snapshot() && getCurrentVisibleViewId() === "request";
+  }
+  function listedRows(state) {
+    const query = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const scope2 = bloomscapesWorkBrowserRows().flatMap((row) => row.__physicalInventoryRows || [row]);
+    const rows = /* @__PURE__ */ new Map();
+    for (const input2 of scope2) {
+      const id = driveFlagRowId(input2);
+      if (!id || rows.has(id) || !state.flags.records.get(id)?.ta_list_queued) continue;
+      const row = resolveCanonicalInventoryRow(input2) || input2;
+      const search2 = ["COMMONNAME", "ITEMCODE", "CONTSIZE", "LOCATIONCODE", "SEASON", "LOTCODE"].map((key2) => field2(row, key2)).join(" ").toLowerCase();
+      if (query.every((term) => search2.includes(term))) rows.set(id, row);
+    }
+    return sortThrowawayRows([...rows.values()]);
+  }
+  function add(parent, tag3, label) {
+    const node = parent.ownerDocument.createElement(tag3);
+    if (label) node.textContent = label;
+    parent.append(node);
+    return node;
+  }
+  function button2(parent, label, command2) {
+    const control2 = add(parent, "button", label);
+    control2.type = "button";
+    control2.className = "rounded border px-2 py-1";
+    control2.onclick = command2;
+    return control2;
+  }
+  function throwawayCard(host, state, row) {
+    const id = driveFlagRowId(row);
+    const card = add(host, "article");
+    card.innerHTML = generateCard(row, "drive", "status-green", { originView: "request", workBuilder: true });
+    const maximum = Math.max(0, Math.floor(Number(field2(row, "PTRONHAND").replaceAll(",", "")) || 0));
+    const controls = add(card, "div");
+    controls.className = "flex flex-wrap items-center gap-2 mb-3";
+    add(controls, "span").innerHTML = flagOwner().orangeBadge();
+    if (!canCurrentUserUseDriveCardOptions(row, "drive")) return;
+    const quantity2 = add(add(controls, "label", "Confirmed Throwaway Qty "), "input");
+    Object.assign(quantity2, {
+      type: "number",
+      inputMode: "numeric",
+      min: "1",
+      step: "1",
+      max: String(maximum),
+      value: state.quantities.get(id) ?? String(maximum)
+    });
+    quantity2.oninput = () => state.quantities.set(id, quantity2.value);
+    quantity2.disabled = state.busy || maximum < 1;
+    button2(controls, "Confirm & Throw Away", () => submitRows(state, [row])).disabled = quantity2.disabled;
+  }
+  function throwawayCommandRow(state, row) {
+    const row_id = driveFlagRowId(row);
+    const flags = state.flags.records.get(row_id);
+    const maximum = Math.max(0, Math.floor(Number(field2(row, "PTRONHAND").replaceAll(",", "")) || 0));
+    const qty2 = Number(state.quantities.get(row_id) ?? maximum);
+    if (!Number.isSafeInteger(qty2) || qty2 < 1 || qty2 > maximum || !flags?.ta_list_queued) {
+      throw Error("Enter a positive Confirmed Throwaway Qty within On Hand for " + field2(row, "LOCATIONCODE") + ".");
+    }
+    return { row_id, qty: qty2, revision: flags.revision };
+  }
+  async function submitRows(state, visible) {
+    if (!active(state) || state.busy || state.flags.reading) return;
+    try {
+      const rows = visible.map((row) => throwawayCommandRow(state, row));
+      if (!rows.length || rows.length > 500 || rows.some((row) => state.flags.pending.has(row.row_id))) {
+        throw Error("Confirm up to 500 available TA List rows at a time.");
+      }
+      const key2 = JSON.stringify(rows);
+      if (state.command?.key !== key2) state.command = { key: key2, id: crypto.randomUUID() };
+      state.busy = true;
+      state.message = "Confirming throwaway quantities\u2026";
+      paint(state);
+      const receipt = await confirmThrowawayRows(state.flags.farm, state.flags.actor, state.command.id, rows);
+      state.message = rows.length + " confirmed. Summary queued for delivery.";
+      for (const row of rows) state.quantities.delete(row.row_id);
+      flagOwner().applyQueueReceipt(state.flags, rows, receipt.rows);
+    } catch (error) {
+      state.message = error.message;
+    } finally {
+      state.busy = false;
+      if (active(state)) paint(state);
+    }
+  }
+  function paint(state) {
+    if (!active(state)) return;
+    const list2 = state.list;
+    list2.replaceChildren();
+    const rows = listedRows(state);
+    state.status.textContent = state.message || (!state.flags.ready ? state.flags.failed ? "Unable to load TA List. Return to this tab to retry." : "Loading TA List\u2026" : !isMasterFullProjectionReady() ? "Loading active-farm inventory\u2026" : !rows.length ? "No matching TA List rows." : "");
+    const editable = rows.map((entry) => entry.row).filter((row) => canCurrentUserUseDriveCardOptions(row, "drive"));
+    state.batch.disabled = state.busy || !editable.length;
+    state.batch.onclick = () => submitRows(state, editable);
+    let prior;
+    for (const { row, block } of rows) {
+      const key2 = block.filter(Boolean).join(".");
+      if (prior !== key2) add(list2, "h3", key2 || "Unassigned block");
+      prior = key2;
+      throwawayCard(list2, state, row);
+    }
+  }
+  function render(host, crumb) {
+    if (!allowed() || !host) return;
+    const flags = flagOwner().snapshot();
+    const prior = view?.flags === flags ? view : {};
+    if (view?.host === host && host.contains(view.list) && prior === view) return paint(view);
+    host.replaceChildren();
+    if (crumb) crumb.textContent = "TA List";
+    const status = add(host, "p");
+    status.setAttribute("role", "status");
+    const batch = button2(host, "Submit Confirmed TA List");
+    const list2 = add(host, "section");
+    const state = view = {
+      ...prior,
+      host,
+      flags,
+      status,
+      batch,
+      list: list2,
+      query: getQueHeaderSearchTerm(),
+      quantities: prior.quantities ?? /* @__PURE__ */ new Map()
+    };
+    paint(state);
+    if (!isMasterFullProjectionReady()) {
+      void ensureDatasetLoaded("master", "full", { preserveRequestedMode: true, retryOnCancellation: true }).then(() => {
+        if (active(state)) paint(state);
+      }, (error) => {
+        state.message = error.message;
+        if (active(state)) paint(state);
+      });
+    }
+  }
+  function search(query) {
+    if (!view || !active(view)) return;
+    view.query = query;
+    paint(view);
+  }
+  if (typeof window !== "undefined") {
+    window.GncThrowawayQueue = { allowed, count: queueCount, render, search };
+    window.addEventListener("bloomscapes-nursery-flags", () => {
+      if (getCurrentVisibleViewId() !== "request" || !allowed()) return;
+      syncQueActiveCategory();
+      if (view?.flags === flagOwner().snapshot() && !view.busy) paint(view);
+    });
+  }
 
   // src/core/prod-schedule-snapshot.js
   var verifiedScheduleFreshMs = 3e4;
@@ -977,7 +1189,7 @@
     "sched_line_id"
   ];
   function scheduleDiscriminatorKey(row) {
-    return "[" + DISCRIMINATORS.map((field2) => JSON.stringify(row[field2] ?? null)).join(", ") + "]";
+    return "[" + DISCRIMINATORS.map((field4) => JSON.stringify(row[field4] ?? null)).join(", ") + "]";
   }
   function isScheduleNumber(value) {
     return Number.isFinite(value) && value >= 0;
@@ -1092,8 +1304,8 @@
   var key = (...parts) => JSON.stringify(parts.map(text2));
   function measured(value) {
     if (typeof value !== "string" && typeof value !== "number" || text2(value) === "") return null;
-    const number3 = Number(value);
-    return isScheduleNumber(number3) ? number3 : null;
+    const number4 = Number(value);
+    return isScheduleNumber(number4) ? number4 : null;
   }
   function normalizeBlock(value) {
     const match = /^([A-Z]+)\.?0*(\d+)([A-Z]?)$/.exec(text2(value));
@@ -1181,10 +1393,10 @@
     if (expected === null) return null;
     const rows = inventory.filter((row) => key(row.farmCode) === key(block.farmCode) && normalizeBlock(row.block) === normalizeBlock(block.block));
     if (rows.some((row) => measured(row.ptronhand) === null)) return null;
-    const active = rows.filter((row) => measured(row.ptronhand) > 0);
-    if (active.some((row) => !activeCrop(row) || !(measured(row.cpb) > 0))) return null;
-    const quantity2 = active.reduce((total, row) => total + Number(row.ptronhand), 0);
-    return Math.abs(quantity2 - expected) <= EPSILON ? active : null;
+    const active2 = rows.filter((row) => measured(row.ptronhand) > 0);
+    if (active2.some((row) => !activeCrop(row) || !(measured(row.cpb) > 0))) return null;
+    const quantity2 = active2.reduce((total, row) => total + Number(row.ptronhand), 0);
+    return Math.abs(quantity2 - expected) <= EPSILON ? active2 : null;
   }
   function planBlockClearance(block, blocks, inventory) {
     const target2 = normalizeBlock(block.block);
@@ -1345,14 +1557,14 @@
     return Object.entries(receipt.headers).map(([key2, value]) => [key2.toUpperCase(), value ?? "\u2014"]);
   }
   function replaceFarmGroup(rows, farm, group, confirmedRows) {
-    const active = new Map(rows?.filter((row) => !row.retired_at && row.sched_planned_qty > 0 && row.planting_group_uid === group).map((row) => [row.sched_line_id, row]));
+    const active2 = new Map(rows?.filter((row) => !row.retired_at && row.sched_planned_qty > 0 && row.planting_group_uid === group).map((row) => [row.sched_line_id, row]));
     const replacement = new Map(confirmedRows.map((row) => [row.sched_line_id, row]));
-    const omitted = [...active.values()].filter((row) => !replacement.has(row.sched_line_id));
+    const omitted = [...active2.values()].filter((row) => !replacement.has(row.sched_line_id));
     const total = confirmedRows.reduce((sum, row) => sum + row.sched_planned_qty, 0);
-    if (!group || !rows || !replacement.size || replacement.size !== confirmedRows.length || omitted.length > 1 || omitted.some((row) => !["UNSPLIT", "OPEN_BALANCE"].includes(row.row_split_role)) || confirmedRows.some((row) => row.warehouseid !== farm || row.planting_group_uid !== group || !active.has(row.sched_line_id) || row.row_split_role !== active.get(row.sched_line_id).row_split_role || row.retired_at || !(row.sched_planned_qty > 0) || row.group_planned_qty !== total)) {
+    if (!group || !rows || !replacement.size || replacement.size !== confirmedRows.length || omitted.length > 1 || omitted.some((row) => !["UNSPLIT", "OPEN_BALANCE"].includes(row.row_split_role)) || confirmedRows.some((row) => row.warehouseid !== farm || row.planting_group_uid !== group || !active2.has(row.sched_line_id) || row.row_split_role !== active2.get(row.sched_line_id).row_split_role || row.retired_at || !(row.sched_planned_qty > 0) || row.group_planned_qty !== total)) {
       throw new Error("Confirmed rows do not match the cached schedule planting group.");
     }
-    return rows.flatMap((row) => active.has(row.sched_line_id) ? replacement.get(row.sched_line_id) ?? [] : row);
+    return rows.flatMap((row) => active2.has(row.sched_line_id) ? replacement.get(row.sched_line_id) ?? [] : row);
   }
   function plantingSourceFields(row, receipt) {
     return {
@@ -1509,12 +1721,12 @@
       }
       body.after = after;
     }
-    for (const [field2, value] of Object.entries(filters)) {
+    for (const [field4, value] of Object.entries(filters)) {
       if (value === void 0) continue;
-      if (!STAGING_FILTERS.has(field2) || !/^[a-z0-9_.:-]{1,180}$/i.test(String(value))) {
+      if (!STAGING_FILTERS.has(field4) || !/^[a-z0-9_.:-]{1,180}$/i.test(String(value))) {
         throw new Error("Invalid staging page filter.");
       }
-      body[field2] = value;
+      body[field4] = value;
     }
     return body;
   }
@@ -1851,9 +2063,9 @@
   function subscribeMasterCascadeEvents(port, onMasterChange) {
     const scope2 = port.readScope();
     if (!scope2) throw new Error("A staging access scope is required.");
-    let active = true;
+    let active2 = true;
     const dispatch = (source, relations) => {
-      if (active && port.readScope() === scope2) onMasterChange({ source, relations });
+      if (active2 && port.readScope() === scope2) onMasterChange({ source, relations });
     };
     const stopResume = port.subscribeForegroundResume(() => dispatch("resume", Object.keys(MASTER_TABLES)));
     let stopRealtime;
@@ -1864,8 +2076,8 @@
       throw error;
     }
     return () => {
-      if (!active) return;
-      active = false;
+      if (!active2) return;
+      active2 = false;
       stopResume();
       return stopRealtime();
     };
@@ -2076,7 +2288,7 @@
   }
 
   // src/engine/prod-schedule-drill-engine.js
-  var natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+  var natural2 = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
   var alphabetical = new Intl.Collator("en", { sensitivity: "base" });
   var unassignedBlock = "Unassigned Block";
   var unassignedName = "Unassigned Common Name";
@@ -2087,8 +2299,8 @@
   function firstText(...values2) {
     for (const value of values2) {
       if (typeof value !== "string" && typeof value !== "number") continue;
-      const text3 = String(value).trim();
-      if (text3 && !/^(?:[-–—]+|0|#N\/A|#REF!|#VALUE!|#DIV\/0!)$/i.test(text3)) return text3;
+      const text4 = String(value).trim();
+      if (text4 && !/^(?:[-–—]+|0|#N\/A|#REF!|#VALUE!|#DIV\/0!)$/i.test(text4)) return text4;
     }
     return "";
   }
@@ -2123,7 +2335,7 @@
   function compareScheduleContsizes(a, b) {
     const first = a.split(" / ", 1)[0];
     const second = b.split(" / ", 1)[0];
-    return sizeRank(sourceBuckets.includes(a) ? a : first) - sizeRank(sourceBuckets.includes(b) ? b : second) || natural.compare(a, b);
+    return sizeRank(sourceBuckets.includes(a) ? a : first) - sizeRank(sourceBuckets.includes(b) ? b : second) || natural2.compare(a, b);
   }
   function parseScheduleShiftFrom(value) {
     const source = firstText(value).toUpperCase().replace(/\\(?=")/g, "").replace(/[”″]/g, '"');
@@ -2136,8 +2348,8 @@
   }
   function metric(value) {
     const clean = String(value ?? "").trim().replace(/,/g, "");
-    const number3 = clean ? Number(clean) : NaN;
-    return Number.isFinite(number3) && number3 >= 0 ? number3 : null;
+    const number4 = clean ? Number(clean) : NaN;
+    return Number.isFinite(number4) && number4 >= 0 ? number4 : null;
   }
   function scheduleLocation(row) {
     const explicit = firstText(row.block, row["2027 - Blk Sch"], row["2026 Block"]);
@@ -2197,19 +2409,19 @@
       const donor = sourceBuckets.includes(row.shiftFrom) ? "Unspecified container" : row.shiftFrom;
       return (row.plantingType === "SS" ? "Shovel Shift: " : "Shift: ") + donor + " \u2192 " + row.shiftTo;
     }
-    const labels2 = { LD: linerDirectBadge, BR: "Planting: Bare Root / PUR", CO: "Carryover (>)" };
-    return labels2[row.plantingType] ?? "Needs Type";
+    const labels3 = { LD: linerDirectBadge, BR: "Planting: Bare Root / PUR", CO: "Carryover (>)" };
+    return labels3[row.plantingType] ?? "Needs Type";
   }
 
   // services/productionScheduleSheets.js
   function columnName(index) {
-    let number3 = Number(index);
-    if (!Number.isInteger(number3) || number3 < 1) return String(index);
+    let number4 = Number(index);
+    if (!Number.isInteger(number4) || number4 < 1) return String(index);
     let label = "";
-    while (number3 > 0) {
-      number3 -= 1;
-      label = String.fromCharCode(65 + number3 % 26) + label;
-      number3 = Math.floor(number3 / 26);
+    while (number4 > 0) {
+      number4 -= 1;
+      label = String.fromCharCode(65 + number4 % 26) + label;
+      number4 = Math.floor(number4 / 26);
     }
     return label;
   }
@@ -2239,20 +2451,20 @@
     const input2 = parent.querySelector("input");
     const toggle = parent.querySelector("[data-schedule-show-all]");
     const list2 = parent.querySelector("dl");
-    const paint2 = () => {
+    const paint3 = () => {
       const query = input2.value.trim().toLowerCase();
       const all = toggle.getAttribute("aria-pressed") === "true";
       const matching = fields4.filter(({ label, value }) => label.toLowerCase().includes(query) && (all || value.trim()));
       list2.innerHTML = matching.map(({ label, value }) => '<div><dt class="font-bold">' + escapeScheduleHtml(label) + "</dt><dd>" + escapeScheduleHtml(value || "\u2014") + "</dd></div>").join("");
     };
-    input2.addEventListener("input", paint2);
+    input2.addEventListener("input", paint3);
     toggle.addEventListener("click", () => {
       const all = toggle.getAttribute("aria-pressed") !== "true";
       toggle.setAttribute("aria-pressed", String(all));
       toggle.textContent = all ? "Show Populated" : "Show All Headers";
-      paint2();
+      paint3();
     });
-    paint2();
+    paint3();
   }
 
   // src/views/prod-schedule-workbook.js
@@ -2279,10 +2491,10 @@
   }
   function plantingStatus(row, pending = 0) {
     const p = plantingProgress(row, pending);
-    const text3 = p.planted + " / " + row.sched_planned_qty;
-    if (pending) return text3 + " \xB7 Saving\u2026";
-    if (p.complete) return text3 + " \u2713 Complete" + (row.has_substitute ? " [SUB]" : "");
-    return text3 + (p.planted ? " (" + p.remaining + " Left)" : "");
+    const text4 = p.planted + " / " + row.sched_planned_qty;
+    if (pending) return text4 + " \xB7 Saving\u2026";
+    if (p.complete) return text4 + " \u2713 Complete" + (row.has_substitute ? " [SUB]" : "");
+    return text4 + (p.planted ? " (" + p.remaining + " Left)" : "");
   }
   var documentBadges = /* @__PURE__ */ new WeakMap();
   function badgeRefs(doc, id) {
@@ -2513,14 +2725,14 @@
     gnc_00_core_container_calcs: ["contsize", "container_variant_no"]
   };
   function costBucket(entries) {
-    let qty = 0;
+    let qty2 = 0;
     let extended = 0;
     for (const { quantity: quantity2, unit_cost } of entries) {
       if (!isScheduleNumber(quantity2) || !isScheduleNumber(unit_cost)) return null;
-      qty += quantity2;
+      qty2 += quantity2;
       extended += quantity2 * unit_cost;
     }
-    return qty > 0 ? { unit_cost: roundScheduleDecimal(extended / qty), extended_cost: roundScheduleDecimal(extended) } : null;
+    return qty2 > 0 ? { unit_cost: roundScheduleDecimal(extended / qty2), extended_cost: roundScheduleDecimal(extended) } : null;
   }
   function rollUpScheduleCosts(row, costs = {}) {
     const quantity2 = row.sched_planned_qty;
@@ -2554,7 +2766,7 @@
     "requested_ship_date"
   ];
   function allocationFields(allocation) {
-    return Object.fromEntries(ASSIGNMENT_FIELDS.map((field2) => [field2, allocation[field2] ?? null]));
+    return Object.fromEntries(ASSIGNMENT_FIELDS.map((field4) => [field4, allocation[field4] ?? null]));
   }
   function assertGroup(rows) {
     const template = rows[0];
@@ -2705,32 +2917,32 @@
   }
 
   // src/views/prod-schedule-row-editor.js
-  function appendProdScheduleElement(parent, tag3, text3 = "") {
+  function appendProdScheduleElement(parent, tag3, text4 = "") {
     const element2 = parent.ownerDocument.createElement(tag3);
-    element2.textContent = text3;
+    element2.textContent = text4;
     parent.append(element2);
     return element2;
   }
-  var add = appendProdScheduleElement;
+  var add2 = appendProdScheduleElement;
   function scheduleButton(parent, label) {
-    const button3 = add(parent, "button", label);
-    button3.type = "button";
-    return button3;
+    const button4 = add2(parent, "button", label);
+    button4.type = "button";
+    return button4;
   }
   function openScheduleDialog(parent, title, dispose = (dialog) => dialog.remove()) {
-    const dialog = add(parent, "dialog");
+    const dialog = add2(parent, "dialog");
     dialog.className = "staging-plant-health prod-schedule-permission-drawer";
     dialog.setAttribute("aria-label", title);
-    add(dialog, "h3", title);
-    const form = add(dialog, "form");
-    const status = add(dialog, "p");
+    add2(dialog, "h3", title);
+    const form = add2(dialog, "form");
+    const status = add2(dialog, "p");
     status.setAttribute("role", "status");
     scheduleButton(dialog, "Close").onclick = () => dialog.close();
     dialog.addEventListener("close", () => dispose(dialog), { once: true });
     return { dialog, form, status };
   }
   function scheduleInput(parent, name, type, value, required = false) {
-    const input2 = add(add(parent, "label", name), "input");
+    const input2 = add2(add2(parent, "label", name), "input");
     input2.type = type;
     input2.value = value ?? "";
     input2.required = required;
@@ -2763,7 +2975,7 @@
     }
   }
   function createScheduleSave(editor, current2, publish) {
-    const save = add(editor.form, "button", "Save");
+    const save = add2(editor.form, "button", "Save");
     save.type = "submit";
     const state = { editor, current: current2, publish, save, revision: 0 };
     editor.form.addEventListener("input", () => {
@@ -2842,36 +3054,36 @@
   }
   function editCf(editor, context, row, group, formula) {
     const cf = scheduleInput(editor.form, "CF number", "text", row.cf_number, true);
-    const qty = scheduleInput(editor.form, "Group planned quantity", "number", row.group_planned_qty, true);
-    qty.min = "1";
-    qty.max = "2147483647";
-    qty.step = "1";
+    const qty2 = scheduleInput(editor.form, "Group planned quantity", "number", row.group_planned_qty, true);
+    qty2.min = "1";
+    qty2.max = "2147483647";
+    qty2.step = "1";
     cf.maxLength = 120;
     const getGroup = context.groupFor ?? (() => group);
     const update = () => {
-      const active = getGroup();
-      const current2 = active.find((line) => line.sched_line_id === row.sched_line_id) ?? row;
-      paintCfPreview(formula, current2, active, qty.valueAsNumber);
+      const active2 = getGroup();
+      const current2 = active2.find((line) => line.sched_line_id === row.sched_line_id) ?? row;
+      paintCfPreview(formula, current2, active2, qty2.valueAsNumber);
     };
-    qty.addEventListener("input", update);
+    qty2.addEventListener("input", update);
     const submit = createScheduleSave(editor, context.current, ({ receipt, rows }) => context.confirmed(receipt, rows));
     editor.form.onsubmit = (event) => {
       event.preventDefault();
-      const values2 = { cfNumber: cf.value.trim(), groupQuantity: qty.valueAsNumber };
+      const values2 = { cfNumber: cf.value.trim(), groupQuantity: qty2.valueAsNumber };
       void submit(values2, (operationId) => confirmScheduleCf(context, getGroup(), values2, operationId));
     };
     return update;
   }
   function paintInlineSummary(editor, update, crew, row) {
     const { dialog } = editor;
-    const paint2 = () => {
+    const paint3 = () => {
       if (!dialog.open || !dialog.isConnected) return;
       update();
       crew.textContent = "Crew gate \xB7 " + crewSummary(row);
     };
-    const view = dialog.ownerDocument.defaultView;
-    if (view?.requestAnimationFrame) view.requestAnimationFrame(paint2);
-    else queueMicrotask(paint2);
+    const view2 = dialog.ownerDocument.defaultView;
+    if (view2?.requestAnimationFrame) view2.requestAnimationFrame(paint3);
+    else queueMicrotask(paint3);
   }
   function paintReadOnlyFormula(formula, row, group) {
     if (group.length) paintCfPreview(formula, row, group, row.group_planned_qty);
@@ -2881,7 +3093,7 @@
     line.parentElement.querySelector("[data-schedule-editor-row]")?.remove();
     const extension = line.ownerDocument.createElement("tr");
     extension.dataset.scheduleEditorRow = "";
-    const cell = add(extension, "td");
+    const cell = add2(extension, "td");
     cell.colSpan = line.cells.length;
     const editor = openScheduleDialog(cell, (row.itemcode || "Schedule line") + " \xB7 " + row.sched_line_id, () => {
       extension.remove();
@@ -2891,7 +3103,7 @@
     return { ...editor, extension };
   }
   async function confirmPlantingType(editor, context, type, id, buttons, status) {
-    for (const button3 of buttons) button3.disabled = true;
+    for (const button4 of buttons) button4.disabled = true;
     status.textContent = "Saving " + type + "\u2026";
     try {
       const receipt = await context.savePlantingType(type, id);
@@ -2899,20 +3111,20 @@
     } catch (error) {
       if (!context.current() || !editor.dialog.isConnected) return;
       status.textContent = error.message;
-      for (const button3 of buttons) button3.disabled = false;
+      for (const button4 of buttons) button4.disabled = false;
     }
   }
   function mountTypeReview(editor, context, row) {
     if (resolvePlantingType(row).type || !context.savePlantingType || !context.canWrite || context.level !== "FULL_EDIT" || row.retired_at || row.block_detailed_at || row.planting_completed_at) return;
-    const status = add(editor.dialog, "p", "Needs Type");
+    const status = add2(editor.dialog, "p", "Needs Type");
     status.setAttribute("role", "status");
     const buttons = ["LD", "S", "SS", "BR", "CO"].map((type) => {
-      const button3 = scheduleButton(editor.dialog, "Set " + type);
+      const button4 = scheduleButton(editor.dialog, "Set " + type);
       let id;
-      button3.onclick = () => {
+      button4.onclick = () => {
         void confirmPlantingType(editor, context, type, id ??= crypto.randomUUID(), buttons, status);
       };
-      return button3;
+      return button4;
     });
   }
   function openProdScheduleRowEditor(line, context, row, group) {
@@ -2920,15 +3132,15 @@
     const editor = prepareInlineEditor(line, row);
     if (context.recording) mountPlantingRecorder(editor.dialog, row, context.recording);
     mountTypeReview(editor, context, row);
-    const formula = add(editor.dialog, "p");
-    const crew = add(editor.dialog, "p");
+    const formula = add2(editor.dialog, "p");
+    const crew = add2(editor.dialog, "p");
     const editable = context.level === "FULL_EDIT" && context.canWrite && row.planting_group_uid && !row.retired_at && !group.some((line2) => line2.retired_at || line2.block_detailed_at || line2.planting_completed_at);
     const update = editable ? editCf(editor, context, row, group, formula) : () => paintReadOnlyFormula(formula, row, group);
-    if (!editable && context.level === "FULL_EDIT") add(editor.dialog, "p", "CF editing is unavailable for this line or account.");
+    if (!editable && context.level === "FULL_EDIT") add2(editor.dialog, "p", "CF editing is unavailable for this line or account.");
     line.after(editor.extension);
     editor.dialog.open = true;
     paintInlineSummary(editor, update, crew, row);
-    void showScheduleWorkbook(add(editor.dialog, "section"), context, row);
+    void showScheduleWorkbook(add2(editor.dialog, "section"), context, row);
   }
 
   // src/views/prod-schedule-upcoming-plantings.js
@@ -2968,10 +3180,10 @@
   function attachSourceEditor(parent, row, context, kind) {
     const date = kind === "date";
     const label = date ? "Set Target Date" : "Set Verified Unit Price";
-    const button3 = scheduleButton(parent, label);
-    button3.onclick = (event) => {
+    const button4 = scheduleButton(parent, label);
+    button4.onclick = (event) => {
       event.stopPropagation();
-      button3.hidden = true;
+      button4.hidden = true;
       const form = appendProdScheduleElement(parent, "form");
       form.addEventListener("click", (click) => click.stopPropagation());
       const input2 = appendProdScheduleElement(form, "input");
@@ -2987,7 +3199,7 @@
       const cancel = scheduleButton(form, "Cancel");
       cancel.onclick = () => {
         form.remove();
-        button3.hidden = false;
+        button4.hidden = false;
       };
       const status = appendProdScheduleElement(form, "span");
       status.setAttribute("role", "status");
@@ -3054,19 +3266,19 @@
     return [...new Set(rows.flatMap(pick).filter(Boolean))].sort();
   }
   var windows = ["Due Next 7d", "Due Next 14d", "Next 30d", "Open Partial", "Overdue", "Completed", "placeholder", "undated", "unpriced"];
-  function mountWorklistControls(host, rows, filters, paint2, exportRows) {
+  function mountWorklistControls(host, rows, filters, paint3, exportRows) {
     const bar = appendProdScheduleElement(host, "div");
     bar.className = "schedule-worklist-controls";
-    const search = appendProdScheduleElement(bar, "input");
-    search.type = "search";
-    search.placeholder = "Search schedule";
-    search.setAttribute("aria-label", search.placeholder);
-    search.value = filters.search || "";
-    const change = (field2, value) => {
-      filters[field2] = value;
-      paint2();
+    const search2 = appendProdScheduleElement(bar, "input");
+    search2.type = "search";
+    search2.placeholder = "Search schedule";
+    search2.setAttribute("aria-label", search2.placeholder);
+    search2.value = filters.search || "";
+    const change = (field4, value) => {
+      filters[field4] = value;
+      paint3();
     };
-    search.oninput = () => change("search", search.value);
+    search2.oninput = () => change("search", search2.value);
     selectOption(bar, "Date / Status Window", windows, filters.window, (value) => change("window", value));
     selectOption(bar, "PlantGroupCode", values(rows, (r) => r.raw.plant_group_code), filters.pgc, (value) => change("pgc", value));
     selectOption(bar, "Owner / Grower", values(rows, (r) => [r.raw.assigned_owner, r.raw.grower_code]), filters.person, (value) => change("person", value));
@@ -3143,13 +3355,13 @@
     updateOffsets(list2);
     host.scrollTop = towardsEnd ? host.scrollHeight : offsets[index] + within;
   }
-  function hasDraft(card, active) {
-    return card.contains(active) || card.querySelector("dialog[open], form, [data-line-editor], select, button:disabled");
+  function hasDraft(card, active2) {
+    return card.contains(active2) || card.querySelector("dialog[open], form, [data-line-editor], select, button:disabled");
   }
   function removeOffscreenCards(list2, start, end) {
-    const active = list2.host.ownerDocument.activeElement;
+    const active2 = list2.host.ownerDocument.activeElement;
     for (const [index, card] of list2.cards) {
-      if (index >= start && index < end || hasDraft(card, active)) continue;
+      if (index >= start && index < end || hasDraft(card, active2)) continue;
       list2.observer?.unobserve(card);
       list2.cards.delete(index);
       card.remove();
@@ -3334,18 +3546,18 @@
   };
   var numerical = /^(warehouseid|production_year|variant_no|house_count|half_beds|full_beds|direct_ccy|cull_factor_pct|cpb_.*)$/;
   var arrayLengths = { monthly_5yr_avg: 12, window_shares: 4 };
-  function fieldLabel(field2) {
-    return field2.replaceAll("_", " ");
+  function fieldLabel(field4) {
+    return field4.replaceAll("_", " ");
   }
-  function fieldType(field2) {
-    if (field2 === "target_plant_date") return "date";
-    if (field2 === "rep_override_locked") return "checkbox";
-    return numerical.test(field2) ? "number" : "text";
+  function fieldType(field4) {
+    if (field4 === "target_plant_date") return "date";
+    if (field4 === "rep_override_locked") return "checkbox";
+    return numerical.test(field4) ? "number" : "text";
   }
-  function parseNumericArray(field2, raw) {
+  function parseNumericArray(field4, raw) {
     const values2 = raw.split(",").map((part) => part.trim());
-    if (values2.length !== arrayLengths[field2] || values2.some((part) => !part || !Number.isFinite(Number(part)))) {
-      throw new Error("Enter " + arrayLengths[field2] + " comma-separated numbers for " + fieldLabel(field2) + ".");
+    if (values2.length !== arrayLengths[field4] || values2.some((part) => !part || !Number.isFinite(Number(part)))) {
+      throw new Error("Enter " + arrayLengths[field4] + " comma-separated numbers for " + fieldLabel(field4) + ".");
     }
     return values2.map(Number);
   }
@@ -3356,52 +3568,52 @@
     }
     return donors;
   }
-  function parseField(field2, input2) {
+  function parseField(field4, input2) {
     const raw = input2.value.trim();
-    if (field2 === "schedule_aliases") {
+    if (field4 === "schedule_aliases") {
       const aliases = raw.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
       if (aliases.length > 64 || aliases.some((alias) => alias.length > 120)) throw new Error("Use at most 64 aliases of up to 120 characters.");
       return aliases;
     }
     if (!raw && input2.type !== "checkbox") return null;
-    if (Object.hasOwn(arrayLengths, field2)) return parseNumericArray(field2, raw);
-    if (field2 === "shift_ccy_by_donor") return parseDonors(raw);
+    if (Object.hasOwn(arrayLengths, field4)) return parseNumericArray(field4, raw);
+    if (field4 === "shift_ccy_by_donor") return parseDonors(raw);
     if (input2.type === "checkbox") return input2.checked;
     return input2.type === "number" ? input2.valueAsNumber : raw;
   }
-  function makeField(form, field2, row, required) {
-    const value = row[field2];
-    if (field2 === "schedule_aliases" || field2 === "shift_ccy_by_donor") {
-      const input3 = appendProdScheduleElement(appendProdScheduleElement(form, "label", fieldLabel(field2)), "textarea");
-      input3.value = field2 === "schedule_aliases" ? (value ?? []).join("\n") : JSON.stringify(value ?? {});
+  function makeField(form, field4, row, required) {
+    const value = row[field4];
+    if (field4 === "schedule_aliases" || field4 === "shift_ccy_by_donor") {
+      const input3 = appendProdScheduleElement(appendProdScheduleElement(form, "label", fieldLabel(field4)), "textarea");
+      input3.value = field4 === "schedule_aliases" ? (value ?? []).join("\n") : JSON.stringify(value ?? {});
       return input3;
     }
-    const input2 = scheduleInput(form, fieldLabel(field2), fieldType(field2), value, required);
+    const input2 = scheduleInput(form, fieldLabel(field4), fieldType(field4), value, required);
     if (input2.type === "checkbox") {
       input2.checked = value === true;
       input2.indeterminate = value == null;
     }
-    if (row.rep_override_locked && ["salesrepid", "salesrepname"].includes(field2)) input2.disabled = true;
+    if (row.rep_override_locked && ["salesrepid", "salesrepname"].includes(field4)) input2.disabled = true;
     return input2;
   }
-  function fixedKey(context, field2) {
-    if (field2 === "warehouseid") return context.farm;
-    if (field2 === "warehouse_id") return context.farmLabel;
+  function fixedKey(context, field4) {
+    if (field4 === "warehouseid") return context.farm;
+    if (field4 === "warehouse_id") return context.farmLabel;
     return void 0;
   }
   function makeKey(form, context, relation, row) {
-    return stagingMasterIdentity[relation].map((field2) => {
-      const fixed = row?.[field2] ?? fixedKey(context, field2);
-      if (fixed != null) appendProdScheduleElement(form, "p", fieldLabel(field2) + " \xB7 " + fixed);
-      const input2 = fixed == null && makeField(form, field2, {}, true);
-      return [field2, () => fixed ?? parseField(field2, input2)];
+    return stagingMasterIdentity[relation].map((field4) => {
+      const fixed = row?.[field4] ?? fixedKey(context, field4);
+      if (fixed != null) appendProdScheduleElement(form, "p", fieldLabel(field4) + " \xB7 " + fixed);
+      const input2 = fixed == null && makeField(form, field4, {}, true);
+      return [field4, () => fixed ?? parseField(field4, input2)];
     });
   }
   function collectPatch(controls) {
     const patch = {};
-    for (const [field2, input2, original] of controls) {
+    for (const [field4, input2, original] of controls) {
       if (!input2.disabled && (input2.value !== original.value || input2.checked !== original.checked)) {
-        patch[field2] = parseField(field2, input2);
+        patch[field4] = parseField(field4, input2);
       }
     }
     return patch;
@@ -3412,7 +3624,7 @@
   }
   function readMasterPatch(state) {
     const patch = collectPatch(state.controls);
-    const identity = Object.fromEntries(state.key.map(([field2, read]) => [field2, read()]));
+    const identity = Object.fromEntries(state.key.map(([field4, read]) => [field4, read()]));
     if (Object.values(identity).some((value) => value == null)) throw new Error("Complete the row identity.");
     if (!Object.keys(patch).length) throw new Error("Enter at least one field to save.");
     return { p_relation: state.relation, p_key: identity, p_patch: patch, p_expected_updated_at: state.revision };
@@ -3428,9 +3640,9 @@
   }
   function saveFields(editor, context, relation, row) {
     const key2 = makeKey(editor.form, context, relation, row);
-    const controls = fields2[relation].split(" ").map((field2) => {
-      const input2 = makeField(editor.form, field2, row ?? {}, false);
-      return [field2, input2, { value: input2.value, checked: input2.checked }];
+    const controls = fields2[relation].split(" ").map((field4) => {
+      const input2 = makeField(editor.form, field4, row ?? {}, false);
+      return [field4, input2, { value: input2.value, checked: input2.checked }];
     });
     const state = { editor, context, relation, key: key2, controls, revision: row?.updated_at ?? null };
     state.save = createScheduleSave(editor, context.current, (receipt) => {
@@ -3505,8 +3717,8 @@
     dialog.setAttribute("aria-label", resource.label + " row details");
     appendProdScheduleElement(dialog, "h3", resource.label);
     const list2 = appendProdScheduleElement(dialog, "dl");
-    for (const [field2, value] of Object.entries(row)) {
-      appendProdScheduleElement(list2, "dt", field2.replaceAll("_", " "));
+    for (const [field4, value] of Object.entries(row)) {
+      appendProdScheduleElement(list2, "dt", field4.replaceAll("_", " "));
       appendProdScheduleElement(list2, "dd", displayValue(value));
     }
     scheduleButton(dialog, "Close").onclick = () => dialog.close();
@@ -3541,8 +3753,8 @@
     if (support.alias && row.updated_at) scheduleButton(controls, "Bind alias").onclick = () => editTableRow(state, row, true);
   }
   function matchesTableRow(row, terms) {
-    const text3 = Object.values(row).map(displayValue).join(" ").toLowerCase();
-    return terms.every((term) => text3.includes(term));
+    const text4 = Object.values(row).map(displayValue).join(" ").toLowerCase();
+    return terms.every((term) => text4.includes(term));
   }
   function paintTableRows(state) {
     const terms = state.search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -3587,7 +3799,7 @@
     state.addRow.hidden = !support.create;
     state.access.textContent = support.edit ? "Editing enabled" : state.context.levels[resource.id] === "VIEW_ONLY" ? "View only" : "Read only in app-api v86";
     state.table.replaceChildren();
-    const titles = state.columns.map((field2) => field2.replaceAll("_", " "));
+    const titles = state.columns.map((field4) => field4.replaceAll("_", " "));
     state.body = createScheduleTable(state.table, [...titles, "Actions"]);
     paintTableRows(state);
     void loadTablePages(state);
@@ -3604,9 +3816,9 @@
     state.addRow = scheduleButton(rail, "Add row");
     state.addRow.onclick = () => editTableRow(state, null);
   }
-  function setTableActive(state, active) {
-    state.active = active;
-    if (active) {
+  function setTableActive(state, active2) {
+    state.active = active2;
+    if (active2) {
       paintTableRows(state);
       void loadTablePages(state);
     } else cancelListHydration(state.body);
@@ -3636,7 +3848,87 @@
     };
     root.querySelector("select").value = resource.id;
     selectTable(state, resource);
-    return { setActive: (active) => setTableActive(state, active) };
+    return { setActive: (active2) => setTableActive(state, active2) };
+  }
+
+  // src/engine/prod-schedule-shift-balance.js
+  var text3 = (value) => String(value ?? "").trim().toUpperCase();
+  var qty = (value) => Math.max(0, Number(String(value ?? "").replaceAll(",", "")) || 0);
+  var field3 = (row, key2) => row[key2] ?? row[key2.toLowerCase()];
+  function scheduleStockBlock(location2) {
+    const match = /^([A-Z]+)\.(\d{1,2})(?:\.\d{3})?$/.exec(text3(location2));
+    return match ? match[1] + "." + match[2].padStart(2, "0") + ".000" : "";
+  }
+  function shiftHaulBalance(row) {
+    const destination = scheduleStockBlock(row.target_location_code);
+    const sources = (row.shift_from_locations || []).filter((lot) => {
+      const source = scheduleStockBlock(lot.locationcode);
+      return destination && source && source !== destination && lot.unique_id && qty(lot.ptronhand) > 0;
+    });
+    const offBlockSourceQty = sources.reduce((total, lot) => total + qty(lot.ptronhand), 0);
+    const remainingQty = qty(row.remaining_qty ?? row.sched_planned_qty);
+    const stagedOnBlockQty = qty(row.staged_on_block_qty);
+    return {
+      sources,
+      offBlockSourceQty,
+      remainingQty,
+      stagedOnBlockQty,
+      haulQty: Math.min(offBlockSourceQty, Math.max(0, remainingQty - stagedOnBlockQty))
+    };
+  }
+  function balanceEntry(items, code, name) {
+    if (!items.has(code)) items.set(code, {
+      code,
+      name,
+      totalYOnHand: 0,
+      totalRemainingNeeded: 0,
+      sourceBlocks: /* @__PURE__ */ new Set(),
+      destinationBlocks: /* @__PURE__ */ new Set()
+    });
+    return items.get(code);
+  }
+  function addSupply(items, stock) {
+    const seen = /* @__PURE__ */ new Set();
+    for (const row of stock) {
+      const id = field3(row, "UNIQUE_ID");
+      const code = text3(field3(row, "ITEMCODE"));
+      const onHand = qty(field3(row, "PTRONHAND"));
+      const isY = text3(field3(row, "SEASON")) === "Y" || /(?:^|\.)Y$/.test(text3(field3(row, "LOTCODE")));
+      if (!id || seen.has(id) || !code || !isY || !onHand) continue;
+      seen.add(id);
+      const item = balanceEntry(items, code, field3(row, "COMMONNAME") || code);
+      item.totalYOnHand += onHand;
+      const block = scheduleStockBlock(field3(row, "LOCATIONCODE"));
+      if (block) item.sourceBlocks.add(block);
+    }
+  }
+  function addDemand(items, schedule) {
+    for (const { plantingType, raw, commonName } of schedule) {
+      const code = text3(raw.shift_from_itemcode);
+      if (plantingType !== "S" || !code || raw.archived_completed || raw.planting_complete) continue;
+      const remaining = qty(raw.remaining_qty ?? raw.sched_planned_qty);
+      if (!remaining) continue;
+      const item = balanceEntry(items, code, commonName || code);
+      item.totalRemainingNeeded += remaining;
+      const block = scheduleStockBlock(raw.target_location_code);
+      if (block) item.destinationBlocks.add(block);
+    }
+  }
+  function compareShiftStock(schedule, stock) {
+    const items = /* @__PURE__ */ new Map();
+    addSupply(items, stock);
+    addDemand(items, schedule);
+    const entries = [...items.values()].map((item) => ({
+      ...item,
+      netVariance: item.totalYOnHand - item.totalRemainingNeeded,
+      sourceBlocks: [...item.sourceBlocks].sort(),
+      destinationBlocks: [...item.destinationBlocks].sort()
+    }));
+    const order = (a, b) => a.netVariance - b.netVariance || a.code.localeCompare(b.code);
+    return {
+      shortages: entries.filter((row) => row.netVariance < 0).sort(order),
+      long: entries.filter((row) => row.netVariance > 0).sort((a, b) => order(b, a))
+    };
   }
 
   // src/views/prod-schedule-crew-stage-board.js
@@ -3712,16 +4004,16 @@
     select.name = "lot";
     select.required = true;
     appendProdScheduleElement(select, "option", "Select source lot").value = "";
-    for (const lot of r.shift_from_locations || []) {
-      if (lot.ptronhand > 0 && lot.unique_id && lot.locationcode !== r.target_location_code) appendProdScheduleElement(select, "option", [lot.locationcode, lot.lotcode, lot.ptronhand].join(" \xB7 ")).value = lot.unique_id;
+    for (const lot of shiftHaulBalance(r).sources) {
+      appendProdScheduleElement(select, "option", [lot.locationcode, lot.lotcode, lot.ptronhand].join(" \xB7 ")).value = lot.unique_id;
     }
   }
   function mountDailyForm(host, row, ctx, hauling) {
     const form = appendProdScheduleElement(host, "form");
-    const qty = scheduleInput(form, hauling ? "Hauled quantity" : "Cuttings taken", "number", "", true);
-    qty.name = "qty";
-    qty.min = qty.step = "1";
-    if (hauling) qty.max = String(remainingShiftHaul(row.raw));
+    const qty2 = scheduleInput(form, hauling ? "Hauled quantity" : "Cuttings taken", "number", "", true);
+    qty2.name = "qty";
+    qty2.min = qty2.step = "1";
+    if (hauling) qty2.max = String(shiftHaulBalance(row.raw).haulQty);
     scheduleInput(form, hauling ? "Haul date" : "Harvest date", "date", localPlantingDay(), true).name = "day";
     if (hauling) sourceOptions(form, row.raw);
     else scheduleInput(form, "Mother block note", "text", "").name = "note";
@@ -3746,12 +4038,9 @@
       }
     };
   }
-  function remainingShiftHaul(row) {
-    return Math.max(0, (row.remaining_qty ?? row.sched_planned_qty ?? 0) - (row.staged_on_block_qty ?? 0));
-  }
   function matchesShiftStage(row, role, manager) {
     if (row.planting_complete || row.archived_completed || !row.target_location_code) return false;
-    if (role === "Shift Hauling Crew") return remainingShiftHaul(row) > 0;
+    if (role === "Shift Hauling Crew") return shiftHaulBalance(row).haulQty > 0;
     const ownCrew = ["danny_fountain", "rhett_davis"].includes(manager);
     return row.staged_on_block_qty > 0 && (!ownCrew || row.shift_crew_manager === manager);
   }
@@ -3777,18 +4066,20 @@
   }
   function crewActions(card, row, role, ctx) {
     if (ctx.level !== "FULL_EDIT" || row.raw.planting_complete) return;
-    const actions = [];
-    if (row.plantingType === "LD" && role !== "LD Planting Crew") actions.push("+ Cuttings");
-    if (shift(row) && role !== "Shifting Crew" && remainingShiftHaul(row.raw) > 0) actions.push("+ Haul");
-    if (shift(row) && role !== "Shift Hauling Crew" && row.raw.staged_on_block_qty > 0) actions.push("+ Shift");
-    if (["LD", "BR"].includes(row.plantingType) && role !== "Cuttings Crew") actions.push("+ Plant");
+    const { haulQty, offBlockSourceQty } = shiftHaulBalance(row.raw);
+    const actions = [
+      row.plantingType === "LD" && role !== "LD Planting Crew" && ["+ Cuttings", false],
+      shift(row) && role !== "Shifting Crew" && haulQty > 0 && ["+ Haul (" + cardNumber.format(offBlockSourceQty) + " off-block)", true],
+      shift(row) && role !== "Shift Hauling Crew" && row.raw.staged_on_block_qty > 0 && ["+ Shift", null],
+      ["LD", "BR"].includes(row.plantingType) && role !== "Cuttings Crew" && ["+ Plant", null]
+    ].filter(Boolean);
     if (!actions.length) return;
     const controls = appendProdScheduleElement(card, "div");
     const entry = appendProdScheduleElement(card, "div");
-    for (const action of actions) {
-      scheduleButton(controls, action).onclick = () => {
+    for (const [label, hauling] of actions) {
+      scheduleButton(controls, label).onclick = () => {
         entry.replaceChildren();
-        if (["+ Cuttings", "+ Haul"].includes(action)) return mountDailyForm(entry, row, ctx, action === "+ Haul");
+        if (hauling !== null) return mountDailyForm(entry, row, ctx, hauling);
         mountPlantingRecorder(entry, row.raw, ctx.recording);
       };
     }
@@ -3975,12 +4266,12 @@
     }
   }
   function mountStageActions(card, state, index, blocked = false) {
-    const button3 = scheduleButton(card, labels[index]);
+    const button4 = scheduleButton(card, labels[index]);
     const next = steps.indexOf(state.profile?.stage) + 1;
-    button3.disabled = !state.editable || !state.profile || blocked || next !== index || state.purityBlocked;
-    if (index < next) button3.textContent = labels[index].replace(/^Mark /, "") + " \u2713";
-    button3.onclick = () => {
-      void state.advance(index, button3);
+    button4.disabled = !state.editable || !state.profile || blocked || next !== index || state.purityBlocked;
+    if (index < next) button4.textContent = labels[index].replace(/^Mark /, "") + " \u2713";
+    button4.onclick = () => {
+      void state.advance(index, button4);
     };
   }
   function paintBlockPipeline(board, state) {
@@ -4047,9 +4338,9 @@
       plantGroupCode: row.raw.plant_group_code
     } };
   }
-  async function assign(row, ctx, block, button3, status) {
-    button3.disabled = true;
-    const id = button3.dataset.operation ||= crypto.randomUUID();
+  async function assign(row, ctx, block, button4, status) {
+    button4.disabled = true;
+    const id = button4.dataset.operation ||= crypto.randomUUID();
     try {
       const receipt = await ctx.schedule.assignPlantingBlock({
         p_farm: ctx.farm,
@@ -4062,14 +4353,14 @@
       ctx.assigned(row, receipt);
     } catch (error) {
       status.textContent = error.message;
-      button3.disabled = false;
+      button4.disabled = false;
     }
   }
   function mountPlacement(card, row, ctx) {
     if (!ctx.canWrite || ctx.level !== "FULL_EDIT") return;
-    const button3 = scheduleButton(card, "Assign block");
-    button3.onclick = async () => {
-      button3.disabled = true;
+    const button4 = scheduleButton(card, "Assign block");
+    button4.onclick = async () => {
+      button4.disabled = true;
       const status = appendProdScheduleElement(card, "p", "Checking compatible blocks\u2026");
       try {
         const profiles = await loadProfiles(ctx);
@@ -4087,7 +4378,7 @@
         save.onclick = () => assign(row, ctx, options2.value, save, status);
       } catch (error) {
         status.textContent = error.message;
-        button3.disabled = false;
+        button4.disabled = false;
       }
     };
   }
@@ -4118,32 +4409,113 @@
         editable: ctx.canWrite && ctx.level === "FULL_EDIT",
         openRow: (parent, line) => ctx.edit(parent, ctx.rows().find((r) => r.id === line.demand.id))
       };
-      state.advance = (index, button3) => advanceBlock(state, index, button3, ctx, board);
+      state.advance = (index, button4) => advanceBlock(state, index, button4, ctx, board);
       paintBlockPipeline(board, state);
     } catch (error) {
       board.textContent = error.message;
     }
   }
-  async function advanceBlock(state, index, button3, ctx, board) {
-    button3.disabled = true;
+  async function advanceBlock(state, index, button4, ctx, board) {
+    button4.disabled = true;
     try {
       const receipt = await ctx.schedule.advancePlantingBlock({
         p_farm: ctx.farm,
         p_block: state.block,
         p_stage: stages2[index],
-        p_client_op_id: button3.dataset.operation ||= crypto.randomUUID()
+        p_client_op_id: button4.dataset.operation ||= crypto.randomUUID()
       });
       if (!ctx.current() || !board.isConnected) return;
       state.profile.stage = receipt.stage;
       paintBlockPipeline(board, state);
     } catch (error) {
       appendProdScheduleElement(board, "p", error.message);
-      button3.disabled = false;
+      button4.disabled = false;
     }
   }
 
-  // src/views/prod-schedule-farm-grid.js
+  // src/views/prod-schedule-balance-tabs.js
+  var labels2 = { shortages: "Shortages", long: "Long (.Y)" };
   var number2 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+  function loadScheduleBalanceInventory(state, refresh3) {
+    if (typeof isMasterFullProjectionReady !== "function" || isMasterFullProjectionReady()) return;
+    if (state.balanceInventoryLoading) return;
+    state.balanceInventoryLoading = true;
+    void ensureDatasetLoaded("master", "full", {
+      preserveRequestedMode: true,
+      retryOnCancellation: true,
+      retainOnGenerationChange: true
+    }).then((ready) => {
+      if (!state.ctx.current()) return;
+      state.balanceInventoryFailed = !ready;
+      if (!state.route.type && !state.route.tables) refresh3();
+    }, (error) => {
+      if (!state.ctx.current() || error.name === "AbortError") return;
+      state.balanceInventoryFailed = true;
+      if (!state.route.type && !state.route.tables) refresh3();
+    }).finally(() => {
+      state.balanceInventoryLoading = false;
+    });
+  }
+  function balanceStock(state) {
+    if (typeof isMasterFullProjectionReady !== "function" || !isMasterFullProjectionReady() || getBloomscapesFarm() !== state.ctx.farmLabel || state.ctx.port.preview) return null;
+    return bloomscapesWorkBrowserRows().flatMap((row) => row.__physicalInventoryRows || [row]).filter((row) => bloomscapesRowFarm(row) === state.ctx.farmLabel).map((row) => resolveCanonicalInventoryRow(row) || row);
+  }
+  function balanceCard(host, row) {
+    const card = appendProdScheduleElement(host, "article");
+    appendProdScheduleElement(card, "strong", row.name + " \xB7 " + row.code);
+    const diff = row.netVariance > 0 ? "Long (+" + number2.format(row.netVariance) + ")" : "Short: " + number2.format(row.netVariance);
+    appendProdScheduleElement(card, "p", "Needed: " + number2.format(row.totalRemainingNeeded) + " \xB7 .Y On Hand: " + number2.format(row.totalYOnHand) + " \xB7 " + diff);
+    appendProdScheduleElement(card, "p", ".Y blocks: " + (row.sourceBlocks.join(", ") || "None"));
+    if (row.destinationBlocks.length) appendProdScheduleElement(card, "p", "Destination blocks: " + row.destinationBlocks.join(", "));
+    return card;
+  }
+  function drawBalanceList(state, host, rows) {
+    state.window?.dispose();
+    const terms = (state.balanceQuery || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matching = rows.filter((row) => {
+      const value = [row.code, row.name, ...row.sourceBlocks, ...row.destinationBlocks].join(" ").toLowerCase();
+      return terms.every((term) => value.includes(term));
+    });
+    host.replaceChildren();
+    if (!matching.length) return appendProdScheduleElement(host, "p", "No matching " + labels2[state.route.balance].toLowerCase() + ".");
+    state.window = mountProdScheduleVirtualScroller(host, matching, balanceCard, 115);
+  }
+  function mountScheduleBalanceTabs(state, host, select, refresh3) {
+    const stock = balanceStock(state);
+    const balances = stock && compareShiftStock(state.rows, stock);
+    const bar = appendProdScheduleElement(host, "div");
+    bar.className = "schedule-worklist-controls";
+    const schedule = scheduleButton(bar, "Planting Types");
+    schedule.setAttribute("aria-pressed", String(!state.route.balance));
+    schedule.onclick = () => select(null);
+    for (const [kind, label] of Object.entries(labels2)) {
+      const tab = scheduleButton(bar, label + (balances ? " (" + number2.format(balances[kind].length) + ")" : ""));
+      tab.setAttribute("aria-pressed", String(state.route.balance === kind));
+      tab.onclick = () => select(kind);
+    }
+    if (!state.route.balance) return;
+    if (!balances) {
+      const message = state.balanceInventoryFailed ? "Inventory unavailable. Retry to check stock." : "Waiting for a complete inventory snapshot.";
+      appendProdScheduleElement(host, "p", message);
+      if (state.balanceInventoryFailed) scheduleButton(host, "Retry inventory").onclick = () => loadScheduleBalanceInventory(state, refresh3);
+      return;
+    }
+    const results = appendProdScheduleElement(host, "div");
+    results.className = "prod-schedule-viewport";
+    const draw = () => drawBalanceList(state, results, balances[state.route.balance]);
+    bindOperationalHeaderSearch(host, {
+      placeholder: "Search item, common name, or block...",
+      query: () => state.balanceQuery || "",
+      input: (value) => {
+        state.balanceQuery = value;
+        draw();
+      }
+    });
+    draw();
+  }
+
+  // src/views/prod-schedule-farm-grid.js
+  var number3 = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
   var archiveView = "Archived Shifts";
   var roleTypes = {
     "Cuttings Crew": ["LD"],
@@ -4161,22 +4533,31 @@
   function go(s, patch) {
     s.history.push(s.route);
     s.route = { ...s.route, filters: {}, ...patch };
-    paint(s);
+    paint2(s);
   }
   function open(s, title) {
     const back = s.history.length ? () => {
       s.route = s.history.pop();
-      paint(s);
+      paint2(s);
     } : s.back;
-    return s.frame.open(title, back);
+    const host = s.frame.open(title, back);
+    if (s.route.balance) return host;
+    if (typeof syncGlobalHeaderChrome === "function") syncGlobalHeaderChrome({ reason: "schedule-screen", force: true });
+    return host;
   }
   function types(s) {
-    const grid = funnelLauncher(open(s, "Select Planting Type"));
+    const host = open(s, "Select Planting Type");
+    const select = (balance) => {
+      if (s.route.balance !== balance) go(s, { balance });
+    };
+    if (!s.ctx.port.preview) mountScheduleBalanceTabs(s, host, select, () => paint2(s));
+    if (s.route.balance) return;
+    const grid = funnelLauncher(host);
     const counts = plantingTypeCounts(s.rows.filter((row) => !row.raw.archived_completed));
     for (const [type, label] of Object.entries(plantingNames)) {
       const value = counts.get(type);
       const b = scheduleButton(grid, label);
-      appendProdScheduleElement(b, "small", number2.format(value.lines) + " rows \xB7 " + number2.format(value.beds) + " beds" + (value.unknownBeds ? " + unmeasured" : ""));
+      appendProdScheduleElement(b, "small", number3.format(value.lines) + " rows \xB7 " + number3.format(value.beds) + " beds" + (value.unknownBeds ? " + unmeasured" : ""));
       b.onclick = () => go(s, { type });
     }
     scheduleButton(grid, archiveView).onclick = () => go(s, { type: "ALL", role: archiveView });
@@ -4190,9 +4571,9 @@
       b.onclick = () => go(s, { role });
     }
   }
-  function groupValue(row, field2) {
-    if (field2 === "location") return row.raw.target_location_code;
-    return field2 === "common" ? row.commonName : row.raw.target_contsize || row.shiftTo;
+  function groupValue(row, field4) {
+    if (field4 === "location") return row.raw.target_location_code;
+    return field4 === "common" ? row.commonName : row.raw.target_contsize || row.shiftTo;
   }
   function workspaceRows(s, rows) {
     const { role, group, size } = s.route;
@@ -4205,14 +4586,14 @@
     if (role === "Common Name" && group) found = found.filter((row) => row.commonName === group && (!size || groupValue(row, "size") === size));
     return found.toSorted((a, b) => (a.raw.target_plant_date || "9999").localeCompare(b.raw.target_plant_date || "9999") || a.id.localeCompare(b.id));
   }
-  function groupList(s, rows, field2) {
-    const groups = Map.groupBy(rows, (row) => groupValue(row, field2));
-    const keys = [...groups.keys()].sort(field2 === "size" ? compareScheduleContsizes : (a, b) => a.localeCompare(b, void 0, { numeric: true }));
+  function groupList(s, rows, field4) {
+    const groups = Map.groupBy(rows, (row) => groupValue(row, field4));
+    const keys = [...groups.keys()].sort(field4 === "size" ? compareScheduleContsizes : (a, b) => a.localeCompare(b, void 0, { numeric: true }));
     s.window = mountProdScheduleVirtualScroller(s.list, keys, (host, key2) => {
-      const button3 = scheduleButton(host, key2);
-      appendProdScheduleElement(button3, "small", groups.get(key2).length + " lines");
-      button3.onclick = () => go(s, field2 === "size" ? { size: key2 } : { group: key2 });
-      return button3;
+      const button4 = scheduleButton(host, key2);
+      appendProdScheduleElement(button4, "small", groups.get(key2).length + " lines");
+      button4.onclick = () => go(s, field4 === "size" ? { size: key2 } : { group: key2 });
+      return button4;
     }, 48);
   }
   function drawList(s, rows) {
@@ -4244,7 +4625,7 @@
     s.list.className = "prod-schedule-viewport";
     drawList(s, filtered());
   }
-  function paint(s) {
+  function paint2(s) {
     if (!s.ctx.current()) return;
     s.window?.dispose();
     s.tables?.setActive(false);
@@ -4287,7 +4668,7 @@
       const changed = (next) => {
         if (!s.ctx.current() || s.frame.root.querySelector("dialog[open], input:focus")) return;
         setRows(s, next.rows);
-        paint(s);
+        paint2(s);
       };
       const page = await s.ctx.schedule.readFullFarmSchedule(s.ctx.farm, {
         signal: s.ctx.signal,
@@ -4297,7 +4678,8 @@
       });
       if (!s.ctx.current()) return;
       setRows(s, page.rows);
-      paint(s);
+      paint2(s);
+      if (!s.ctx.port.preview) loadScheduleBalanceInventory(s, () => paint2(s));
     } catch (error) {
       showScheduleReadFailure(s, error);
     }
@@ -4313,7 +4695,7 @@
     const api = s.ctx.schedule;
     const confirmed2 = (receipt, lines) => {
       setRows(s, api.updateFullFarmSchedule(s.ctx.farm, receipt.planting_group_uid, lines, s.raw));
-      paint(s);
+      paint2(s);
     };
     const savePlantingType2 = async (type, id) => {
       const receipt = await api.savePlantingType({
@@ -4330,7 +4712,7 @@
     openProdScheduleRowEditor(tr, { ...s.ctx, recording, groupFor, confirmed: confirmed2, savePlantingType: savePlantingType2 }, row.raw, groupFor());
   }
   function afterCrewReceipt(s) {
-    paint(s);
+    paint2(s);
     void load(s, true);
   }
   function createCommands(s, context) {
@@ -4347,7 +4729,7 @@
         const route = confirmedRoute(row.raw, receipt);
         if (!route.target_location_code) return void load(s, true);
         Object.assign(row.raw, route, { locationcode: receipt.block });
-        paint(s);
+        paint2(s);
       }
     };
   }
@@ -4356,7 +4738,7 @@
       ...s.ctx,
       send: s.ctx.schedule.executePlanting,
       commandFor: (row) => ["S", "SS"].includes(normalizeProdScheduleDrillRow(row)?.plantingType) ? "record_shift_complete" : "record_planting",
-      progress: (row, qty) => paintPlantingProgress(s.frame.root, row, qty),
+      progress: (row, qty2) => paintPlantingProgress(s.frame.root, row, qty2),
       confirm: (row, receipt) => {
         Object.assign(row, plantingRollup(receipt));
         afterCrewReceipt(s);
@@ -4395,8 +4777,8 @@
   function allowedFarms(matrix) {
     const farms = visibleProdScheduleFarms(matrix);
     if (typeof getBloomscapesAllowedFarms !== "function") return farms;
-    const allowed = getBloomscapesAllowedFarms();
-    const visible = typeof bloomscapesVisibleFarmChoices === "function" ? bloomscapesVisibleFarmChoices(allowed) : allowed;
+    const allowed2 = getBloomscapesAllowedFarms();
+    const visible = typeof bloomscapesVisibleFarmChoices === "function" ? bloomscapesVisibleFarmChoices(allowed2) : allowed2;
     return farms.filter((farm) => visible.includes(farm.label));
   }
   function enterFarm(shell, farm) {
@@ -4496,12 +4878,12 @@
     if (!port.active()) return;
     const root = appendProdScheduleElement(host, "section");
     root.className = "staging-plant-health prod-schedule-shell";
-    const view = host.ownerDocument.defaultView;
+    const view2 = host.ownerDocument.defaultView;
     const shell = {
       root,
-      view,
+      view: view2,
       port,
-      controller: new view.AbortController(),
+      controller: new view2.AbortController(),
       native: typeof getBloomscapesFarm === "function",
       current: () => root.isConnected && port.active() && mounts.get(host)?.root === root
     };
@@ -4644,25 +5026,25 @@
     const username = currentUser;
     const preview3 = borrowedHelpPreview()?.username || "";
     const farm = getBloomscapesFarm();
-    const active = () => Boolean(owner && nativeAuthSessionActive && owner === getSupabaseReadIdentityScope() && username === currentUser && preview3 === (borrowedHelpPreview()?.username || "") && (!borrowedHelpPreview() || farm === "10-PH" && ["danny_fountain", "rhett_davis"].includes(preview3)));
+    const active2 = () => Boolean(owner && nativeAuthSessionActive && owner === getSupabaseReadIdentityScope() && username === currentUser && preview3 === (borrowedHelpPreview()?.username || "") && (!borrowedHelpPreview() || farm === "10-PH" && ["danny_fountain", "rhett_davis"].includes(preview3)));
     return {
       owner,
       username,
       preview: preview3,
       farm,
-      active,
+      active: active2,
       send: (body, options2) => postAppFunctionJson(APP_API_FUNCTION_URL, body, { ...options2, timeoutMs: 15e3, label: "Production Schedule" })
     };
   }
   function canViewManagerSchedule() {
     const port = managerProdSchedulePort();
     const visible = managerProdScheduleAccess(port, () => {
-      const view = getCurrentVisibleViewId();
-      if (view === "managers") {
+      const view2 = getCurrentVisibleViewId();
+      if (view2 === "managers") {
         prefetchActiveProdSchedule(port);
         scheduleManagersRender(true);
       }
-      if (view === "home") syncBloomscapesHomeTileVisibility(document.getElementById("home-dashboard-grid"));
+      if (view2 === "home") syncBloomscapesHomeTileVisibility(document.getElementById("home-dashboard-grid"));
     });
     if (visible && getCurrentVisibleViewId() === "managers") prefetchActiveProdSchedule(port);
     return visible;
@@ -4680,11 +5062,11 @@
     if (receipt?.farm_code !== farm) throw new Error("The response did not confirm this farm.");
     return receipt;
   }
-  function createStagingPlantHealthClient({ farm, active, send }) {
+  function createStagingPlantHealthClient({ farm, active: active2, send }) {
     async function command2(commandName, fields4) {
-      if (!active()) throw new Error("The current farm has changed.");
+      if (!active2()) throw new Error("The current farm has changed.");
       const result = await send({ action: "staging_plant_health", farm, command: commandName, fields: fields4 });
-      if (!active()) throw new Error("The current farm has changed.");
+      if (!active2()) throw new Error("The current farm has changed.");
       if (result?.ok !== true) throw new Error("Plant Health could not confirm the operation.");
       return result.data;
     }
@@ -4725,10 +5107,10 @@
       }
     };
   }
-  async function readStagingReclassHistory({ farm, active, send }, cursor = {}) {
-    if (!active()) return [];
+  async function readStagingReclassHistory({ farm, active: active2, send }, cursor = {}) {
+    if (!active2()) return [];
     const result = await send({ action: "staging_reclass_office_history", farm, ...cursor });
-    if (!active()) return [];
+    if (!active2()) return [];
     if (result?.ok !== true || !Array.isArray(result.data) || result.data.some((row) => row.queue_farm !== farm)) throw new Error("Office history could not be verified.");
     return result.data;
   }
@@ -4742,25 +5124,25 @@
     lab_completed: "Record lab diagnosis"
   };
   var activePanels = /* @__PURE__ */ new WeakMap();
-  function element(parent, tag3, text3 = "") {
+  function element(parent, tag3, text4 = "") {
     const node = parent.ownerDocument.createElement(tag3);
-    node.textContent = text3;
+    node.textContent = text4;
     parent.append(node);
     return node;
   }
-  function button2(parent, text3, handler) {
-    const control2 = element(parent, "button", text3);
+  function button3(parent, text4, handler) {
+    const control2 = element(parent, "button", text4);
     control2.type = "button";
     control2.addEventListener("click", handler);
     return control2;
   }
   function input(parent, name, caption, maxLength, required = false) {
     const label = element(parent, "label", caption);
-    const field2 = element(label, maxLength > 500 ? "textarea" : "input");
-    field2.name = name;
-    field2.required = required;
-    field2.maxLength = maxLength;
-    return field2;
+    const field4 = element(label, maxLength > 500 ? "textarea" : "input");
+    field4.name = name;
+    field4.required = required;
+    field4.maxLength = maxLength;
+    return field4;
   }
   async function perform(ctx, control2, work2) {
     control2.disabled = true;
@@ -4807,7 +5189,7 @@
     element(item, "strong", [row.locationcode, row.itemcode, row.contsize, row.category].join(" \xB7 "));
     if (row.scout_notes) element(item, "p", row.scout_notes);
     if (ctx.levels.pest === "FULL_EDIT" && row.category === "Pests") {
-      const refer = button2(item, "Create diagnostic review", () => perform(ctx, refer, async () => {
+      const refer = button3(item, "Create diagnostic review", () => perform(ctx, refer, async () => {
         await ctx.client.referScout(row.id);
         refer.remove();
         return "Diagnostic review is ready.";
@@ -4855,7 +5237,7 @@
     const modes = [["scout", "Scout Reports"], ["pest", "Pest Diagnostics"]];
     for (const [mode, label] of modes) {
       if (ctx.levels[mode] === "HIDDEN") continue;
-      button2(buttons, label, () => selectMode2(ctx, mode));
+      button3(buttons, label, () => selectMode2(ctx, mode));
     }
     ctx.body = element(ctx.root, "div");
     selectMode2(ctx, ctx.levels.scout !== "HIDDEN" ? "scout" : "pest");
@@ -4871,7 +5253,7 @@
     if (history2) history2.type = "checkbox";
     panel.rows = element(surface, "ul");
     const end = element(surface, "div");
-    const retry = button2(surface, "Retry records", () => void loadRecords(state));
+    const retry = button3(surface, "Retry records", () => void loadRecords(state));
     const state = { panel, mode, history: history2, end, retry, generation: 0, remaining: true };
     const start = () => {
       state.generation++;
@@ -4968,7 +5350,7 @@
     }
     return select;
   }
-  function noteEditor(host, rows, service, active, saved) {
+  function noteEditor(host, rows, service, active2, saved) {
     const editing = rows[0]?.id;
     const form = el("form", null, { "data-grower-eval-editor": "" });
     const choice = editing ? null : exactStockChoice(rows);
@@ -4981,13 +5363,13 @@
     form.append(field("Note for Grower", note), field("Eval Spec", spec), submit, discard, status);
     form.onsubmit = async (event) => {
       event.preventDefault();
-      if (!active() || submit.disabled || !note.value.trim() || choice?.value === "") return;
+      if (!active2() || submit.disabled || !note.value.trim() || choice?.value === "") return;
       submit.disabled = discard.disabled = true;
       try {
         const receipt = await service.saveNote(rows[Number(choice?.value || 0)], note.value.trim(), spec.value.trim() || null);
-        if (active() && form.isConnected) saved(receipt, form);
+        if (active2() && form.isConnected) saved(receipt, form);
       } catch {
-        if (active()) status.textContent = "Eval Note could not be saved. Your draft is still open.";
+        if (active2()) status.textContent = "Eval Note could not be saved. Your draft is still open.";
       } finally {
         submit.disabled = discard.disabled = false;
       }
@@ -4995,17 +5377,17 @@
     host.append(form);
     (choice || note).focus();
   }
-  function evalFeed(service, active, writable) {
+  function evalFeed(service, active2, writable) {
     const section = el("details", null, { "data-grower-eval-notes": "" });
     const list2 = el("div"), status = el("p", null, { role: "status" }), end = el("div");
     const retry = button("Retry Eval notes", load2);
     retry.hidden = true;
     section.append(el("summary", "Eval Notes"), el("h2", "Eval Notes for Grower"), list2, status, end, retry);
     let offset = 0, pending = false, remaining = true;
-    const current2 = () => active() && section.isConnected && section.open;
+    const current2 = () => active2() && section.isConnected && section.open;
     const edit2 = writable ? (row, card) => {
       if (card.querySelector("form")) return;
-      noteEditor(card, [row], service, active, (receipt) => card.replaceWith(noteCard(receipt, edit2)));
+      noteEditor(card, [row], service, active2, (receipt) => card.replaceWith(noteCard(receipt, edit2)));
     } : null;
     const draw = (host, row) => host.append(noteCard(row, edit2));
     const observe = () => observeContinuousListEnd(end, current2() && remaining && retry.hidden ? load2 : null);
@@ -5015,13 +5397,13 @@
       retry.hidden = true;
       try {
         const notes = await service.notes(offset);
-        if (!active() || !section.isConnected) return;
-        hydrateFullList(list2, notes, draw, { append: true, current: active });
+        if (!active2() || !section.isConnected) return;
+        hydrateFullList(list2, notes, draw, { append: true, current: active2 });
         offset += notes.length;
         remaining = notes.length === growerNotePageSize;
         status.textContent = offset ? "" : "No Eval notes for this farm.";
       } catch {
-        if (active()) status.textContent = "Eval notes could not be loaded.";
+        if (active2()) status.textContent = "Eval notes could not be loaded.";
         retry.hidden = false;
       } finally {
         pending = false;
@@ -5042,9 +5424,9 @@
     }));
     return [...new Map(records.map((row) => [JSON.stringify([row.locationcode, row.lotcode]), row])).values()];
   }
-  function appendEvalNoteAction(host, rows, service, active) {
+  function appendEvalNoteAction(host, rows, service, active2) {
     host.append(button("Add Eval Note", () => {
-      if (!active() || host.querySelector("form")) return;
+      if (!active2() || host.querySelector("form")) return;
       const distinct = exactNoteRows(rows());
       if (!distinct.length) {
         host.append(el("p", "No current locations match this crop.", { role: "status" }));
@@ -5054,14 +5436,14 @@
         host,
         distinct,
         service,
-        () => host.isConnected && active(),
+        () => host.isConnected && active2(),
         (receipt, form) => form.replaceWith(el("p", "Eval Note saved for " + receipt.locationcode + ".", { role: "status" }))
       );
     }));
   }
 
   // src/views/grower/grower-block-groups.js
-  var natural2 = new Intl.Collator(void 0, { numeric: true });
+  var natural3 = new Intl.Collator(void 0, { numeric: true });
   function least(prior, next) {
     return [prior, next].filter(Boolean).sort()[0] || "";
   }
@@ -5090,7 +5472,7 @@
       if (!groups.has(key2)) groups.set(key2, { ...block, items: /* @__PURE__ */ new Map() });
       addCrop(groups.get(key2), row, itemcode);
     }
-    return [...groups.values()].sort((a, b) => natural2.compare(blockNumberLabel(a), blockNumberLabel(b)));
+    return [...groups.values()].sort((a, b) => natural3.compare(blockNumberLabel(a), blockNumberLabel(b)));
   }
   function inspectionIndex(rows) {
     const records = /* @__PURE__ */ new Map();
@@ -5105,16 +5487,16 @@
     const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
     return (crop, group) => {
       if (!terms.length) return true;
-      const text3 = [crop.variety, crop.itemcode, group.alpha, group.label, blockNumberLabel(group), ...crop.locations || []].join(" ").toLowerCase();
-      return terms.every((term) => text3.includes(term));
+      const text4 = [crop.variety, crop.itemcode, group.alpha, group.label, blockNumberLabel(group), ...crop.locations || []].join(" ").toLowerCase();
+      return terms.every((term) => text4.includes(term));
     };
   }
   function matchCrop(crop, group, matches, filters, now) {
     if (filters.year && crop.sale_year !== filters.year || filters.size && crop.container_size !== filters.size) return null;
     if (filters.category && !matches.some((row) => row.category === filters.category)) return null;
     if (!filters.matches(crop, group)) return null;
-    const active = !filters.readOnlyHistory && matches.find((row) => Date.parse(row.expires_at) > now && (!filters.category || row.category === filters.category));
-    return { ...crop, active };
+    const active2 = !filters.readOnlyHistory && matches.find((row) => Date.parse(row.expires_at) > now && (!filters.category || row.category === filters.category));
+    return { ...crop, active: active2 };
   }
   function blockGroups(groups, rows, filters) {
     const records = inspectionIndex(rows), alphas = /* @__PURE__ */ new Map(), now = Date.now();
@@ -5122,7 +5504,7 @@
       const crops = [...group.items.values()].map((crop) => {
         const matches = records.get(JSON.stringify([group.alpha, group.number, crop.itemcode])) || [];
         return matchCrop(crop, group, matches, filters, now);
-      }).filter(Boolean).sort((a, b) => natural2.compare(a.variety, b.variety) || natural2.compare(a.itemcode, b.itemcode));
+      }).filter(Boolean).sort((a, b) => natural3.compare(a.variety, b.variety) || natural3.compare(a.itemcode, b.itemcode));
       if (!crops.length) continue;
       if (!alphas.has(group.alpha)) alphas.set(group.alpha, []);
       alphas.get(group.alpha).push({ ...group, crops });
@@ -5200,8 +5582,8 @@
     }
     return { bar, choices, menus: [category.menu, year.menu, size.menu] };
   }
-  function uniqueValues(rows, field2) {
-    return [...new Set(rows.map((row) => row[field2]).filter(Boolean))].sort((a, b) => a.localeCompare(b, void 0, { numeric: true }));
+  function uniqueValues(rows, field4) {
+    return [...new Set(rows.map((row) => row[field4]).filter(Boolean))].sort((a, b) => a.localeCompare(b, void 0, { numeric: true }));
   }
 
   // src/views/grower/grower-inspection-modal.js
@@ -5233,7 +5615,7 @@
   }
   function mountInspectionInViewport(frame, browse, detail, back, label = "Grower Detail") {
     const scroll = typeof getMainAreaScrollTop === "function" ? getMainAreaScrollTop() : 0;
-    const search = el("input", null, {
+    const search2 = el("input", null, {
       type: "search",
       class: "sr-only",
       "data-grower-search": "",
@@ -5247,7 +5629,7 @@
     target2.dataset.secondaryBack = "true";
     target2.setAttribute("aria-hidden", "true");
     target2.tabIndex = -1;
-    detail.prepend(search);
+    detail.prepend(search2);
     detail.append(target2);
     browse.hidden = true;
     frame.append(detail);
@@ -5266,13 +5648,13 @@
       refreshChrome();
     };
   }
-  function assertActive(active) {
-    if (!active()) throw new Error("The Grower session has changed.");
+  function assertActive(active2) {
+    if (!active2()) throw new Error("The Grower session has changed.");
   }
   async function saveInspectionDraft(service, draft, progress) {
-    const { crop, row, entries, spec, photos, receipts, active } = draft;
+    const { crop, row, entries, spec, photos, receipts, active: active2 } = draft;
     for (const { category, notes } of entries) {
-      assertActive(active);
+      assertActive(active2);
       let receipt = receipts.get(category);
       if (!receipt) {
         progress("Saving " + category + "\u2026");
@@ -5281,7 +5663,7 @@
         receipts.set(category, receipt);
       }
       while (receipt.attached < photos.length) {
-        assertActive(active);
+        assertActive(active2);
         const file = photos[receipt.attached];
         progress("Attaching " + file.name + " to " + category + "\u2026");
         await service.upload(receipt.id, file);
@@ -5328,10 +5710,10 @@
   }
   function saveHandler(close, form, controls, state) {
     const { fields: fields4, status, submit, issues, spec, photos } = controls;
-    const { service, crop, row, active, receipts } = state;
+    const { service, crop, row, active: active2, receipts } = state;
     return async (event) => {
       event.preventDefault();
-      if (submit.disabled || !active()) return;
+      if (submit.disabled || !active2()) return;
       const entries = issues.values();
       if (!entries.length) {
         status.textContent = "Select at least one issue category.";
@@ -5342,15 +5724,15 @@
       fields4.disabled = submit.disabled = true;
       status.textContent = "Saving inspection\u2026";
       try {
-        if (!writer(await service.access()) || !active()) throw new Error("Edit permission is required.");
+        if (!writer(await service.access()) || !active2()) throw new Error("Edit permission is required.");
         await saveInspectionDraft(
           service,
-          { crop, row, entries, spec: spec.value, photos: photos.files(), receipts, active },
+          { crop, row, entries, spec: spec.value, photos: photos.files(), receipts, active: active2 },
           (message) => {
             status.textContent = message;
           }
         );
-        if (active()) close();
+        if (active2()) close();
       } catch (error) {
         status.textContent = receipts.size ? "Save incomplete. Retry to finish attaching photos and saving categories. " + error.message : error.message;
         if (receipts.size) submit.textContent = "Retry save";
@@ -5423,22 +5805,22 @@
   function blockDrill(area, totals, edit2, noteAction, label = "Grower") {
     const crumb = el("nav", null, { "aria-label": label + " block breadcrumb", hidden: "" });
     const list2 = el("div", null, { class: "grower-drill-list" });
-    let alphas = /* @__PURE__ */ new Map(), alpha = "", number3 = "";
-    const back = button("\u2039 Back", () => select(number3 ? alpha : ""));
+    let alphas = /* @__PURE__ */ new Map(), alpha = "", number4 = "";
+    const back = button("\u2039 Back", () => select(number4 ? alpha : ""));
     back.dataset.secondaryBack = "true";
     const path = el("span");
     crumb.append(back, path);
     area.append(crumb, list2);
     function select(nextAlpha, nextNumber = "") {
       alpha = nextAlpha;
-      number3 = nextNumber;
-      paint2();
+      number4 = nextNumber;
+      paint3();
       if (crumb.hidden) list2.querySelector("button")?.focus({ preventScroll: true });
       else back.focus({ preventScroll: true });
     }
-    function paint2() {
+    function paint3() {
       const blocks = alphas.get(alpha);
-      const block = blocks?.find((group) => group.number === number3);
+      const block = blocks?.find((group) => group.number === number4);
       crumb.hidden = !alpha;
       path.textContent = [label, alpha, block && blockNumberLabel(block)].filter(Boolean).join(" \u203A ");
       list2.replaceChildren();
@@ -5456,8 +5838,8 @@
     return (groups) => {
       alphas = groups;
       if (!alphas.has(alpha)) alpha = "";
-      if (!alpha || !alphas.get(alpha).some((group) => group.number === number3)) number3 = "";
-      paint2();
+      if (!alpha || !alphas.get(alpha).some((group) => group.number === number4)) number4 = "";
+      paint3();
     };
   }
   async function loadInventory(context, current2) {
@@ -5546,11 +5928,11 @@
       return block?.alpha === crop.blockalpha && block?.number === crop.blocknumber && (row.ITEMCODE || row.itemcode) === crop.itemcode && (row.LOCATIONCODE || row.locationcode);
     }).map((row) => resolveCanonicalInventoryRow(row)).filter(Boolean);
   }
-  function returnToInspection(detail, modal, active, trigger) {
+  function returnToInspection(detail, modal, active2, trigger) {
     const observer = new MutationObserver(() => {
-      if (!modal.classList.contains("hidden") && active()) return;
+      if (!modal.classList.contains("hidden") && active2()) return;
       observer.disconnect();
-      if (!active() || !detail.isConnected) return;
+      if (!active2() || !detail.isConnected) return;
       detail.hidden = false;
       trigger.focus({ preventScroll: true });
     });
@@ -5558,9 +5940,9 @@
     observer.observe(modal, { attributes: true, attributeFilter: ["class"] });
     detail.hidden = true;
   }
-  function growerShearAction(inventory, crop, active) {
+  function growerShearAction(inventory, crop, active2) {
     return (detail, status, trigger) => {
-      if (!active()) return;
+      if (!active2()) return;
       const modal = document.getElementById("shear-list-modal");
       if (!modal || typeof openShearListModal !== "function") {
         status.textContent = "Shear List is unavailable.";
@@ -5576,53 +5958,53 @@
         return;
       }
       openShearListModal(matches);
-      if (!modal.classList.contains("hidden")) returnToInspection(detail, modal, active, trigger);
+      if (!modal.classList.contains("hidden")) returnToInspection(detail, modal, active2, trigger);
     };
   }
-  function reportsArea(service, active, edit2) {
+  function reportsArea(service, active2, edit2) {
     const history2 = el("details"), archive = el("div");
     let records = [];
-    const mounted3 = () => active() && history2.open;
+    const mounted3 = () => active2() && history2.open;
     const draw = (host, row) => {
       const change = edit2 ? () => edit2(row, row) : null;
       const card = inspectionCard(row, service.totals, service, mounted3, change);
       deferCardLayout(card);
       host.append(card);
     };
-    function paint2() {
+    function paint3() {
       if (mounted3()) hydrateFullList(archive, records, draw, { current: mounted3 });
       else {
         cancelListHydration(archive);
         archive.replaceChildren();
       }
     }
-    history2.ontoggle = paint2;
+    history2.ontoggle = paint3;
     history2.append(el("summary", "Inspection reports"), archive);
     return { history: history2, update(found) {
       records = found;
-      paint2();
+      paint3();
     } };
   }
   function mountCropBrowser(frame, service, context, access) {
     const area = el("section", null, { "aria-label": "Crop Inspections" });
     const status = el("p", null, { role: "status" });
     const browse = el("div");
-    const active = () => frame.isConnected && context.active();
+    const active2 = () => frame.isConnected && context.active();
     let rows = [], revision2 = 0, groups = groupIndex(context.inventory());
     const filters = { category: "", year: "", size: "", history: false, matches: cropSearch("") };
     const filter = filterBar(filters, (changed) => {
       if (changed) void refresh3();
-      else paint2();
+      else paint3();
     });
     const edit2 = writer(access) ? (crop, row, opener) => inspectionDetail(
       frame,
       area,
-      { service, crop, row, active, opener },
+      { service, crop, row, active: active2, opener },
       refresh3,
-      growerShearAction(context.inventory, crop, active)
+      growerShearAction(context.inventory, crop, active2)
     ) : null;
-    const reports = reportsArea(service, active, edit2);
-    const search = el("input", null, {
+    const reports = reportsArea(service, active2, edit2);
+    const search2 = el("input", null, {
       type: "search",
       class: "input-field",
       "data-grower-search": "",
@@ -5631,23 +6013,23 @@
       autocomplete: "off",
       enterkeyhint: "search"
     });
-    search.oninput = () => {
-      filters.matches = cropSearch(search.value);
-      paint2();
+    search2.oninput = () => {
+      filters.matches = cropSearch(search2.value);
+      paint3();
     };
-    area.append(search, filter.bar, ...filter.menus, status, browse, reports.history);
+    area.append(search2, filter.bar, ...filter.menus, status, browse, reports.history);
     const canWriteNote = access.edit_note_for_grower === "Y";
-    const noteAction = canWriteNote ? (host, crop) => appendEvalNoteAction(host, () => exactCropRows(context.inventory(), crop), service, active) : null;
-    area.append(evalFeed(service, active, canWriteNote));
-    const render = blockDrill(browse, service.totals, edit2, noteAction);
-    function paint2() {
-      render(blockGroups(groups, rows, filters));
+    const noteAction = canWriteNote ? (host, crop) => appendEvalNoteAction(host, () => exactCropRows(context.inventory(), crop), service, active2) : null;
+    area.append(evalFeed(service, active2, canWriteNote));
+    const render2 = blockDrill(browse, service.totals, edit2, noteAction);
+    function paint3() {
+      render2(blockGroups(groups, rows, filters));
       reports.update(filterRows(rows, filters));
     }
     async function refresh3() {
       const epoch = ++revision2;
       status.textContent = "Loading Grower blocks\u2026";
-      const current2 = () => epoch === revision2 && active();
+      const current2 = () => epoch === revision2 && active2();
       try {
         const [found] = await Promise.all([service.inspections(filters.history), loadInventory(context, current2)]);
         if (!current2()) return;
@@ -5655,13 +6037,13 @@
         groups = groupIndex(context.inventory());
         filter.choices([...groups.flatMap((group) => [...group.items.values()]), ...rows]);
         status.textContent = "";
-        paint2();
+        paint3();
       } catch {
         if (current2()) status.replaceChildren("Grower data could not be refreshed. ", button("Retry", refresh3));
       }
     }
     frame.append(area);
-    paint2();
+    paint3();
     void refresh3();
   }
   function mountGrowerWorkspace(panel, context, access) {
@@ -5672,7 +6054,7 @@
 
   // src/engine/production-prop-model.js
   function matchesPropBay(bay, query) {
-    const text3 = [
+    const text4 = [
       bay.itemcode,
       bay.commonname,
       bay.variety_code,
@@ -5685,11 +6067,11 @@
     ].filter(Boolean).join(" ").toLowerCase();
     const words = String(query ?? "").trim().toLowerCase().split(/\s+/);
     const compact = (value) => value.replace(/[^\p{L}\p{N}]/gu, "");
-    return words.every((word) => text3.includes(word)) || compact(text3).includes(compact(words.join("")));
+    return words.every((word) => text4.includes(word)) || compact(text4).includes(compact(words.join("")));
   }
-  function calculatePropTrays(qty, cells, percent) {
-    if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(cells) || cells <= 0 || !Number.isFinite(percent) || percent <= 0 || percent > 100) return null;
-    return Math.ceil(qty * 1e4 / (cells * Math.round(percent * 100)));
+  function calculatePropTrays(qty2, cells, percent) {
+    if (!Number.isSafeInteger(qty2) || qty2 <= 0 || !Number.isSafeInteger(cells) || cells <= 0 || !Number.isFinite(percent) || percent <= 0 || percent > 100) return null;
+    return Math.ceil(qty2 * 1e4 / (cells * Math.round(percent * 100)));
   }
   function propDaysBetween(start, end) {
     return (Date.parse(end) - Date.parse(start)) / 864e5;
@@ -5718,34 +6100,34 @@
     const words = ascii(value).match(new RegExp(".{1," + width + "}(?:\\s+|$)|.{1," + width + "}", "g")) ?? [""];
     return words.map((word) => word.trim());
   }
-  function keyerVectorText(text3, x, y, size) {
-    return "/F1 " + size + " Tf 1 0 0 1 " + x + " " + y + " Tm (" + pdfText(text3) + ") Tj";
+  function keyerVectorText(text4, x, y, size) {
+    return "/F1 " + size + " Tf 1 0 0 1 " + x + " " + y + " Tm (" + pdfText(text4) + ") Tj";
   }
   function keyerPageStream(slip) {
     const fields4 = rowFields.map(([label, key2]) => {
       const value = Array.isArray(slip[key2]) ? slip[key2].join(", ") : slip[key2];
       return { label, lines: wrapKeyerText(value || "\u2014") };
     });
-    const lineCount = fields4.reduce((count, field2) => count + field2.lines.length + 1, 0);
+    const lineCount = fields4.reduce((count, field4) => count + field4.lines.length + 1, 0);
     const step = Math.min(20, Math.floor(655 / lineCount));
     const size = Math.min(11, Math.max(6, step - 2));
-    const text3 = [keyerVectorText("Keyer Slip " + slip.slip_number, 42, 742, 21)];
+    const text4 = [keyerVectorText("Keyer Slip " + slip.slip_number, 42, 742, 21)];
     let y = 691;
     for (const { label, lines } of fields4) {
-      text3.push(keyerVectorText(label, 42, y, size));
+      text4.push(keyerVectorText(label, 42, y, size));
       for (const line of lines) {
-        text3.push(keyerVectorText(line, 184, y, size));
+        text4.push(keyerVectorText(line, 184, y, size));
         y -= step;
       }
       y -= step;
     }
-    return ["0.07 0.20 0.13 rg 0.07 0.20 0.13 RG", "42 711 m 570 711 l S", "BT", ...text3, "ET"].join("\n") + "\n";
+    return ["0.07 0.20 0.13 rg 0.07 0.20 0.13 RG", "42 711 m 570 711 l S", "BT", ...text4, "ET"].join("\n") + "\n";
   }
   function keyerPdfObjects(slips) {
     const pageNumbers = slips.map((_, index) => 4 + index * 2);
     const objects = [
       "<< /Type /Catalog /Pages 2 0 R >>",
-      "<< /Type /Pages /Kids [" + pageNumbers.map((number3) => number3 + " 0 R").join(" ") + "] /Count " + slips.length + " >>",
+      "<< /Type /Pages /Kids [" + pageNumbers.map((number4) => number4 + " 0 R").join(" ") + "] /Count " + slips.length + " >>",
       "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"
     ];
     for (const [index, slip] of slips.entries()) {
@@ -5864,13 +6246,13 @@
   }
 
   // src/views/production-prop-cards.js
-  function control(text3, operation, identity = "", qualifier = "") {
-    return '<button type="button" data-prop-action="' + operation + '" data-prop-id="' + escapePropMarkup(identity) + '" data-prop-qualifier="' + escapePropMarkup(qualifier) + '">' + escapePropMarkup(text3) + "</button>";
+  function control(text4, operation, identity = "", qualifier = "") {
+    return '<button type="button" data-prop-action="' + operation + '" data-prop-id="' + escapePropMarkup(identity) + '" data-prop-qualifier="' + escapePropMarkup(qualifier) + '">' + escapePropMarkup(text4) + "</button>";
   }
   function renderPropBay(bay, writable, step) {
     const id = bay.prop_lot_id;
-    const labels2 = [bay.commonname, bay.contsize, bay.prop_location_display, bay.erp_bridge_loc].filter(Boolean).join(" \xB7 ");
-    const rows = "<p>" + escapePropMarkup(labels2) + "</p><p>" + escapePropMarkup(bay.prop_stage.replaceAll("_", " ")) + " \xB7 " + escapePropMarkup(bay.usable_liner_qty) + " usable liners" + (bay.sampled_rooted_pct === null ? "" : " \xB7 " + escapePropMarkup(bay.sampled_rooted_pct) + "% rooted") + "</p>";
+    const labels3 = [bay.commonname, bay.contsize, bay.prop_location_display, bay.erp_bridge_loc].filter(Boolean).join(" \xB7 ");
+    const rows = "<p>" + escapePropMarkup(labels3) + "</p><p>" + escapePropMarkup(bay.prop_stage.replaceAll("_", " ")) + " \xB7 " + escapePropMarkup(bay.usable_liner_qty) + " usable liners" + (bay.sampled_rooted_pct === null ? "" : " \xB7 " + escapePropMarkup(bay.sampled_rooted_pct) + "% rooted") + "</p>";
     const details = [
       bay.mother_source_blocks?.join(", "),
       bay.reserved_ps_line_id,
@@ -6019,8 +6401,8 @@
     const farms = state.farms.map((farm) => "<option" + (farm === state.slipFarm ? " selected" : "") + ">" + escapePropMarkup(farm) + "</option>").join("");
     return dateFields(state) + "<label>Farm<select data-prop-slip-farm>" + farms + '</select></label><label>Status<select data-prop-slip-status><option value="">All statuses</option><option value="pending_keying">Pending Keying</option><option value="keyed">Keyed</option></select></label><button type="button" data-prop-action="packet">Download PDF packet</button>';
   }
-  function propStatus(state, text3) {
-    state.root.querySelector("[data-prop-status]").textContent = text3;
+  function propStatus(state, text4) {
+    state.root.querySelector("[data-prop-status]").textContent = text4;
   }
   function renderMatchingPropBays(state) {
     return state.bays.filter((row) => matchesPropBay(row, state.filter)).map((row) => renderPropBay(row, state.writable, state.step)).join("") || "<p>No matching Prop bays.</p>";
@@ -6356,48 +6738,48 @@
 
   // src/ui/staging-operations.js
   var officeMounts = /* @__PURE__ */ new WeakMap();
-  function add2(parent, name, text3) {
+  function add3(parent, name, text4) {
     const node = parent.ownerDocument.createElement(name);
-    node.textContent = text3;
+    node.textContent = text4;
     parent.append(node);
     return node;
   }
   function showInquiry(item, row, inquiry) {
-    add2(item, "p", [inquiry.sourceLocation, "Inquiry", row.queue_farm + " Data Entry"].filter(Boolean).join(" \xB7 "));
+    add3(item, "p", [inquiry.sourceLocation, "Inquiry", row.queue_farm + " Data Entry"].filter(Boolean).join(" \xB7 "));
     const actions = Array.isArray(inquiry.requestActions) ? inquiry.requestActions.join(", ") : "";
-    add2(item, "p", actions || "Item inquiry");
-    if (inquiry.explanation) add2(item, "p", inquiry.explanation);
+    add3(item, "p", actions || "Item inquiry");
+    if (inquiry.explanation) add3(item, "p", inquiry.explanation);
   }
   function showSplit(list2, row) {
     const split = row.split_receipt;
     const fields4 = split.destinationFields || {};
-    const item = add2(list2, "li", "");
+    const item = add3(list2, "li", "");
     deferCardLayout(item);
-    add2(item, "strong", [row.source_farm, split.itemcode, split.sourceLot].filter(Boolean).join(" \xB7 "));
+    add3(item, "strong", [row.source_farm, split.itemcode, split.sourceLot].filter(Boolean).join(" \xB7 "));
     if (split.kind === "inquiry") {
       showInquiry(item, row, split);
       return;
     }
-    add2(item, "p", [
+    add3(item, "p", [
       split.sourceLocation,
       split.destinationLocation,
       split.destinationSeason,
       split.quantity + " moved",
       split.status
     ].filter(Boolean).join(" \xB7 "));
-    if (row.source_farm !== row.queue_farm) add2(item, "p", row.queue_farm + " Data Entry");
-    if (fields4.holdstopcode) add2(item, "p", fields4.holdstopcode + " \xB7 " + fields4.holdstopreason);
-    if (fields4.locationnote) add2(item, "p", fields4.locationnote);
+    if (row.source_farm !== row.queue_farm) add3(item, "p", row.queue_farm + " Data Entry");
+    if (fields4.holdstopcode) add3(item, "p", fields4.holdstopcode + " \xB7 " + fields4.holdstopreason);
+    if (fields4.locationnote) add3(item, "p", fields4.locationnote);
   }
   function createOfficeHistory(host, port) {
-    const details = add2(host, "details", "");
+    const details = add3(host, "details", "");
     details.className = "staging-plant-health";
-    add2(details, "summary", "Reclass history");
-    const status = add2(details, "p", "");
+    add3(details, "summary", "Reclass history");
+    const status = add3(details, "p", "");
     status.setAttribute("role", "status");
-    const list2 = add2(details, "ul", "");
-    const end = add2(details, "div", "");
-    const retry = add2(details, "button", "Retry Reclass history");
+    const list2 = add3(details, "ul", "");
+    const end = add3(details, "div", "");
+    const retry = add3(details, "button", "Retry Reclass history");
     retry.type = "button";
     retry.hidden = true;
     let cursor, pending = false, remaining = true;
@@ -6441,13 +6823,13 @@
   function mountPlantHealth(host, port) {
     void mountStagingPlantHealth(host, port).catch((error) => {
       if (!port.active() || !host.isConnected) return;
-      const status = add2(host, "p", error.message);
+      const status = add3(host, "p", error.message);
       status.setAttribute("role", "status");
     });
   }
-  function hydrateCardList(host, rows, render, current2) {
+  function hydrateCardList(host, rows, render2, current2) {
     const draw = (fragment, row) => {
-      const card = render(row);
+      const card = render2(row);
       deferCardLayout(card);
       fragment.append(card);
     };

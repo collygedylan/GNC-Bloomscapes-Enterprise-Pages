@@ -80,5 +80,10 @@ function renderBloomWorkCreateCard(row,index) {
         .map(([key,label])=>'<label><input type="checkbox" name="'+key+'"> '+esc(label)+'</label>').join('');
     return '<fieldset data-bloom-work-row="'+index+'"><legend>'+esc(bloomWorkTitle(row))+'</legend>'+tasks
         +'<label>Grade Best % <input name="grade_best" type="number" inputmode="numeric" min="1" max="100" step="1"></label>'
+        +'<details data-work-bed-panel><summary class="rounded border px-2 py-1">Check Bed Space</summary>'
+        +'<label>Target Block <input data-work-bed-target list="work-bed-blocks-'+index+'" placeholder="Choose or enter a block"></label>'
+        +'<datalist id="work-bed-blocks-'+index+'"></datalist>'
+        +'<p data-work-bed-move></p><p data-work-bed-capacity></p><strong role="status" data-work-bed-verdict></strong>'
+        +'<button type="button" data-work-bed-notes disabled>Add Move to Notes</button></details>'
         +'<label>Project notes <textarea name="notes" maxlength="3000"></textarea></label></fieldset>';
 }

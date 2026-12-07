@@ -1,3 +1,133 @@
+const workBedNumbers = new Intl.NumberFormat('en-US',{maximumFractionDigits:3});
+const workBedKey = (row,name) => row?.[name] ?? row?.[name.toUpperCase()];
+const workBedOnHand = row => Number(String(workBedKey(row,'ptronhand') ?? workBedKey(row,'on_hand') ?? '').replaceAll(',',''));
+const workBedNumber = value => value===null || value===undefined || value==='' ? null : Number(value);
+
+/** @param {number} quantity Canonical source On Hand. @param {number} cpb Measured cans per bed.
+ * @param {object} block Confirmed target capacity. @param {boolean} sameBlock Whether the source is already in the target.
+ * @returns {object} Measured move size and target capacity verdict. */
+function bloomWorkBedVerdict(quantity,cpb,block,sameBlock = false) {
+    const needed = quantity>0 && cpb>0 ? quantity/cpb : null;
+    const total = workBedNumber(block?.total), occupied = workBedNumber(block?.occupied), open = workBedNumber(block?.remaining);
+    const evidence = [needed,total,occupied,open].every(value=>value!==null && Number.isFinite(value))
+        && total>0 && occupied>=0 && !block.unresolved;
+    const remaining = evidence ? open-(sameBlock ? 0 : needed) : null;
+    return {quantity,cpb,needed,total,occupied,open,remaining,
+        status:remaining===null ? 'unverified' : remaining>=-1e-9 ? 'fits' : 'over'};
+}
+
+/** @param {object} source Physical work project row. @param {object[]} inventory Same-farm scoped inventory.
+ * @param {object[]} blocks Measured same-farm block capacities. @param {number} cpb Verified cans per bed.
+ * @returns {string} Same-item anchor with the most verified room after the move. */
+function bloomWorkBedAnchor(source,inventory,blocks,cpb) {
+    const sourceBlock = normalizeDriveBedBlock(workBedKey(source,'locationcode'));
+    const candidates = new Map();
+    for (const row of inventory) {
+        if (workBedKey(row,'itemcode')!==workBedKey(source,'itemcode')) continue;
+        const block = normalizeDriveBedBlock(workBedKey(row,'locationcode'));
+        if (block && block!==sourceBlock && workBedOnHand(row)>0) candidates.set(block,(candidates.get(block) || 0)+workBedOnHand(row));
+    }
+    const capacity = new Map(blocks.map(block=>[block.block,block]));
+    const options = [...candidates].map(([block,quantity])=>({block,quantity,
+        verdict:bloomWorkBedVerdict(workBedOnHand(source),cpb,capacity.get(block))}));
+    const fits = options.filter(option=>option.verdict.status==='fits');
+    if (fits.length) return fits.sort((a,b)=>b.verdict.remaining-a.verdict.remaining || b.quantity-a.quantity
+        || a.block.localeCompare(b.block))[0].block;
+    return options.sort((a,b)=>b.quantity-a.quantity || a.block.localeCompare(b.block))[0]?.block || '';
+}
+
+function requestWorkBedOnce(cache,workBedKey,load) {
+    if (!cache.has(workBedKey)) cache.set(workBedKey,load().catch(error=>{
+        cache.delete(workBedKey);
+        throw error;
+    }));
+    return cache.get(workBedKey);
+}
+
+function resolveWorkBedSourceCpb(source,items) {
+    const matches = items.filter(row=>['itemcode','locationcode','lotcode'].every(name=>workBedKey(source,name)===row[name]));
+    const rates = new Set(matches.map(row=>workBedNumber(row.cpb)));
+    return rates.size===1 ? [...rates][0] : null;
+}
+
+function formatBedNumber(value) {
+    return value===null || !Number.isFinite(value) ? 'Unverified' : workBedNumbers.format(value);
+}
+
+function showWorkBedVerdict(panel,source,detail,target,blocks) {
+    const select = panel.querySelector('[data-work-bed-target]');
+    const block = blocks.find(row=>row.block===target);
+    const value = bloomWorkBedVerdict(workBedOnHand(source),resolveWorkBedSourceCpb(source,detail.items),block,target===detail.block);
+    const status = panel.querySelector('[data-work-bed-verdict]');
+    status.dataset.verdict = value.status;
+    status.textContent = value.status==='unverified' ? 'CPB / Block Capacity Unverified'
+        : value.status==='fits' ? 'FITS (+'+formatBedNumber(Math.max(0,value.remaining))+' beds left)'
+            : 'OVER CAPACITY (-'+formatBedNumber(-value.remaining)+' beds)';
+    status.style.color = {unverified:'#fcd34d',fits:'#86efac',over:'#fca5a5'}[value.status];
+    panel.querySelector('[data-work-bed-move]').textContent = 'Row Move Size: '+formatBedNumber(value.quantity)
+        +' units ÷ '+formatBedNumber(value.cpb)+' CPB = '+formatBedNumber(value.needed)+' beds';
+    panel.querySelector('[data-work-bed-capacity]').textContent = 'Total Beds: '+formatBedNumber(value.total)
+        +' · Currently Occupied Beds: '+formatBedNumber(value.occupied)+' · Open / Remaining Beds: '+formatBedNumber(value.open);
+    const notes = panel.querySelector('[data-work-bed-notes]');
+    notes.disabled = value.status!=='fits' || !select.value;
+    notes.onclick = () => appendWorkBedNotes(panel,target,value);
+}
+
+function appendWorkBedNotes(panel,target,value) {
+    const notes = panel.closest('fieldset').querySelector('textarea[name=notes]');
+    const line = 'Move '+value.quantity+' to '+target+' ('+formatBedNumber(value.needed)+' beds — verified fits)';
+    if (notes.value.split('\n').includes(line)) return;
+    const next = [notes.value,line].filter(Boolean).join('\n');
+    if (next.length>notes.maxLength) return;
+    notes.value = next;
+    notes.dispatchEvent(new Event('input',{bubbles:true}));
+}
+
+async function loadWorkBedPanel(panel,source,cache,current,signal) {
+    const status = panel.querySelector('[data-work-bed-verdict]');
+    const select = panel.querySelector('[data-work-bed-target]');
+    const sourceBlock = normalizeDriveBedBlock(workBedKey(source,'locationcode'));
+    status.textContent = 'Checking bed space…';
+    try {
+        const summary = requestWorkBedOnce(cache,'summary',()=>readDriveBedAdvisor({},signal));
+        const detail = sourceBlock ? requestWorkBedOnce(cache,sourceBlock,()=>readDriveBedAdvisor({p_block:sourceBlock},signal))
+            : {items:[]};
+        const [data,sourceData] = await Promise.all([summary,detail]);
+        if (!current()) return;
+        const blocks = validateDriveBedSummary(data.blocks,data.farm);
+        const inventory = bloomscapesWorkBrowserRows().flatMap(row=>row.__physicalInventoryRows || [row]);
+        const anchor = bloomWorkBedAnchor(source,inventory.map(row=>resolveCanonicalInventoryRow(row) || row),
+            blocks,resolveWorkBedSourceCpb(source,sourceData.items));
+        mountWorkBedTargets(panel,select,source,sourceData,blocks,anchor);
+    } catch (error) {
+        if (current() && error.name!=='AbortError') status.textContent = 'CPB / Block Capacity Unverified · '+error.message;
+    }
+}
+
+function mountWorkBedTargets(panel,select,source,detail,blocks,anchor) {
+    const blocksWithAnchor = new Set([...blocks.map(row=>row.block),anchor].filter(Boolean));
+    const options = panel.querySelector('datalist');
+    for (const block of [...blocksWithAnchor].sort()) options.append(new Option(block,block));
+    if (anchor) select.value = anchor;
+    const paint = ()=>showWorkBedVerdict(panel,source,detail,normalizeDriveBedBlock(select.value),blocks);
+    select.onchange = paint;
+    paint();
+}
+
+/** @param {object} state Open Work Projects dialog. @param {Function} current Current dialog/farm/owner check.
+ * @returns {void} Wires each independently expandable panel and retains the existing form. */
+function bindBloomWorkBedSpace(state,current) {
+    const controller = new AbortController();
+    const cache = new Map();
+    state.dialog.addEventListener('close',()=>controller.abort(),{once:true});
+    state.dialog.addEventListener('toggle',event=>{
+        const panel = event.target;
+        if (!current() || !panel.matches('[data-work-bed-panel]') || !panel.open || panel.dataset.loaded) return;
+        const row = state.rows[Number(panel.closest('fieldset').dataset.bloomWorkRow)];
+        panel.dataset.loaded = 'true';
+        void loadWorkBedPanel(panel,resolveCanonicalInventoryRow(row) || row,cache,current,controller.signal);
+    },true);
+}
 
 let activeBloomWorkDialog = null;
 
@@ -60,6 +190,7 @@ function openBloomWorkProjectCreator() {
     if (bloomPickerActionsOpen) toggleBloomPickerActions();
     state.commandId = crypto.randomUUID();
     state.rows = rows;
+    bindBloomWorkBedSpace(state,()=>bloomWorkCurrent(state));
     state.dialog.onsubmit = event=>{
         event.preventDefault();
         void createBloomWorkProjectRows(state,event.target);
