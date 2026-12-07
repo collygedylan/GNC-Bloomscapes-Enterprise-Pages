@@ -1011,3 +1011,130 @@ body.current-view-grower-inspections:has([data-production-hub]:not([hidden], [hi
     gap: 14px;
   }
 }
+
+/* src/ui/production-prop.css */
+.production-prop {
+  color: #e6fbf0;
+  color-scheme: dark;
+  padding: .75rem;
+  max-width: 78rem;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.production-prop [hidden] {
+  display: none !important;
+}
+.production-prop :is([data-prop-steps], [data-prop-rows]) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+}
+.production-prop [data-prop-steps] > button {
+  min-height: 5.25rem;
+  text-align: left;
+  font-size: clamp(.875rem, 3.5vw, 1.03rem);
+  padding: .75rem;
+}
+.production-prop :is(button, input, select) {
+  min-height: 2.55rem;
+  min-width: 0;
+  border: 1px solid #48735e;
+  border-radius: .55rem;
+  background: #103220;
+  color: inherit;
+  padding: .35rem .6rem;
+}
+.production-prop button:hover,
+.production-prop button:focus-visible {
+  background: #1d5137;
+}
+.production-prop button:disabled {
+  opacity: .55;
+}
+.production-prop input::placeholder {
+  color: #a6c5b3;
+}
+.production-prop [data-prop-heading] {
+  font-size: 1.15rem;
+  font-weight: 750;
+  margin: 0 0 .5rem;
+}
+.production-prop [data-prop-heading]:empty,
+.production-prop [data-prop-status]:empty {
+  display: none;
+}
+.production-prop :is([data-prop-controls], .prop-actions, [data-prop-query]) {
+  display: flex;
+  gap: .4rem;
+  flex-wrap: wrap;
+  align-items: end;
+}
+.production-prop :is([data-prop-status], [data-prop-editor], [data-prop-controls]) {
+  margin-bottom: .65rem;
+}
+.production-prop [data-prop-filter] {
+  flex: 1 1 14rem;
+}
+.production-prop .prop-card {
+  min-width: 0;
+  padding: .7rem;
+  border: 1px solid #315541;
+  border-radius: .65rem;
+  background:
+    linear-gradient(
+      145deg,
+      #103220,
+      #081c12);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 130px;
+}
+.production-prop form.prop-card {
+  content-visibility: visible;
+}
+.production-prop .prop-card h4 {
+  margin: 0 0 .3rem;
+  font-weight: 730;
+  color: #d9ffeb;
+}
+.production-prop .prop-card p {
+  margin: 0 0 .3rem;
+}
+.production-prop .prop-card ul {
+  display: grid;
+  gap: .5rem;
+}
+.production-prop .prop-watch {
+  color: #f6df9a;
+}
+.production-prop form.prop-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+.production-prop form.prop-card :is(h4, .prop-actions, [data-prop-calculation], .prop-checkbox) {
+  grid-column: 1 / -1;
+}
+.production-prop label {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+}
+.production-prop label > :is(input, select) {
+  width: 100%;
+}
+.production-prop label.prop-checkbox {
+  display: flex;
+  align-items: center;
+}
+.production-prop label.prop-checkbox input {
+  width: 1rem;
+  min-height: 1rem;
+}
+@media (max-width: 480px) {
+  .production-prop {
+    padding-inline: .45rem;
+  }
+  .production-prop [data-prop-rows] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

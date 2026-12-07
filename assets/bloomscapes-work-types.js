@@ -179,6 +179,7 @@ async function hydrateBloomscapesConsolidationSpace(root,form,choices,source) {
 }
 
 function canDisplayFieldWorkSubview(key) {
+    if (key === 'prop') return canAccessView('production');
     if (key === 'tree-grading' && !canCreateBloomscapesTreeGrading()) return false;
     if (key === 'water') return typeof phWaterMayOpen === 'function' && phWaterMayOpen();
     return key === 'consolidate' ? canViewFieldWorkConsolidation()

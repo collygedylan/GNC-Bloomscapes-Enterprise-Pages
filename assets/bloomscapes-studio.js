@@ -244,6 +244,7 @@ function renderBloomscapesWorkStudio() {
     return '<section data-bloomscapes-studio><nav data-studio-modules aria-label="Work types">'
         +'<input type="search" data-studio-menu-search placeholder="Search work types…" aria-label="Search work types">'
         +BLOOMSCAPES_STUDIO_PHASES.map(([key,label,kind,,description])=>renderStudioTile(key,label,kind,description)).join('')
+        +'<button type="button" hidden class="home-module-tile" data-open-module="prop"><i class="ph-bold ph-plant"></i><strong>Prop</strong></button>'
         +(typeof canCreateBloomscapesTreeGrading==='function' && canCreateBloomscapesTreeGrading()
             ? renderStudioTile('tree-grading','Tree Grading') : '')
         +(typeof phWaterMayOpen==='function' && phWaterMayOpen() ? renderStudioTile('water','Water') : '')
@@ -272,6 +273,7 @@ function mountBloomscapesWorkStudio(host) {
 
 function backStudioTileWorkspace() {
     const frame = document.querySelector('#view-production > [data-department-workspace]');
+    if (window.GncStagingOperations?.backProductionProp(frame)) return true;
     const back = frame?.querySelector('[data-module-back], [data-studio-return]:not([hidden])');
     if (!back) return false;
     back.click();
@@ -283,6 +285,7 @@ async function openBloomscapesStudioModule(menu,panel,key) {
     if (!canDisplayFieldWorkSubview(key)) return;
     panel.dataset.studioPhase=key;
     menu.hidden=true;
+    if (key==='prop') return window.GncStagingOperations?.mountStudioProp(menu,panel,stagingProductionContext());
     const titles = {'tree-grading':'Tree Grading',water:'Water'};
     const title = titles[key] || BLOOMSCAPES_STUDIO_PHASES.find(([id])=>id===key)[1];
     panel.innerHTML='<header class="studio-breadcrumb"><button type="button" data-module-back>← Work Types</button><h3>'+title+'</h3><span data-module-summary></span></header><div data-module-body></div>';

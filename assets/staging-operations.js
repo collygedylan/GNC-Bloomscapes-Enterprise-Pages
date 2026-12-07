@@ -277,10 +277,10 @@
     node.onclick = action;
     return node;
   }
-  function field(label, control) {
+  function field(label, control2) {
     const wrapper = el("label");
-    control.setAttribute("aria-label", label);
-    wrapper.append(el("span", label), control);
+    control2.setAttribute("aria-label", label);
+    wrapper.append(el("span", label), control2);
     return wrapper;
   }
   function metrics(item) {
@@ -4398,10 +4398,10 @@
     return node;
   }
   function button2(parent, text3, handler) {
-    const control = element(parent, "button", text3);
-    control.type = "button";
-    control.addEventListener("click", handler);
-    return control;
+    const control2 = element(parent, "button", text3);
+    control2.type = "button";
+    control2.addEventListener("click", handler);
+    return control2;
   }
   function input(parent, name, caption, maxLength, required = false) {
     const label = element(parent, "label", caption);
@@ -4411,8 +4411,8 @@
     field2.maxLength = maxLength;
     return field2;
   }
-  async function perform(ctx, control, work2) {
-    control.disabled = true;
+  async function perform(ctx, control2, work2) {
+    control2.disabled = true;
     ctx.status.textContent = "Working\u2026";
     try {
       const message = await work2();
@@ -4420,7 +4420,7 @@
     } catch (error) {
       if (ctx.current()) ctx.status.textContent = error.message;
     } finally {
-      control.disabled = false;
+      control2.disabled = false;
     }
   }
   function scoutForm(ctx, host) {
@@ -4779,9 +4779,9 @@
     return alphas;
   }
   function pill(label, action) {
-    const control = button(label, action);
-    control.className = "drive-excel-filter-pill";
-    return control;
+    const control2 = button(label, action);
+    control2.className = "drive-excel-filter-pill";
+    return control2;
   }
   function choicePill(label, select) {
     const menu = el("div", null, { class: "grower-filter-options", popover: "auto", "aria-label": label });
@@ -4814,13 +4814,13 @@
     return { trigger, menu, choices };
   }
   function togglePill(label, change) {
-    const control = pill(label, () => {
-      const enabled = control.getAttribute("aria-pressed") !== "true";
-      control.setAttribute("aria-pressed", String(enabled));
+    const control2 = pill(label, () => {
+      const enabled = control2.getAttribute("aria-pressed") !== "true";
+      control2.setAttribute("aria-pressed", String(enabled));
       change(enabled);
     });
-    control.setAttribute("aria-pressed", "false");
-    return control;
+    control2.setAttribute("aria-pressed", "false");
+    return control2;
   }
   function filterBar(filters, change, toggleNotes, { issueCategories = categories, label = "Grower filters" } = {}) {
     const bar = el("div", null, { class: "drive-toolbar-rail grower-filter-rail", "aria-label": label });
@@ -5319,17 +5319,568 @@
     mountCropBrowser(frame, growerService(context), context, access);
   }
 
+  // src/engine/production-prop-model.js
+  function matchesPropBay(bay, query) {
+    const text3 = [
+      bay.itemcode,
+      bay.commonname,
+      bay.variety_code,
+      bay.greenhouse_code,
+      bay.bay_code,
+      bay.prop_location_display,
+      bay.erp_bridge_loc,
+      ...bay.mother_source_blocks || [],
+      bay.reserved_ps_line_id
+    ].filter(Boolean).join(" ").toLowerCase();
+    const words = String(query ?? "").trim().toLowerCase().split(/\s+/);
+    const compact = (value) => value.replace(/[^\p{L}\p{N}]/gu, "");
+    return words.every((word) => text3.includes(word)) || compact(text3).includes(compact(words.join("")));
+  }
+  function calculatePropTrays(qty, cells, percent) {
+    if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(cells) || cells <= 0 || !Number.isFinite(percent) || percent <= 0 || percent > 100) return null;
+    return Math.ceil(qty * 1e4 / (cells * Math.round(percent * 100)));
+  }
+  function propDaysBetween(start, end) {
+    return (Date.parse(end) - Date.parse(start)) / 864e5;
+  }
+
+  // src/engine/keyer-slip-pdf-engine.js
+  var pageSize = [612, 792];
+  var ascii = (value) => String(value ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[·–—]/g, "-").replace(/[^\x20-\x7e]/g, "?");
+  var pdfText = (value) => ascii(value).replace(/[\\()]/g, "\\$&");
+  var rowFields = [
+    ["Farm", "warehouse_id"],
+    ["Itemcode", "itemcode"],
+    ["Common Name", "commonname"],
+    ["Container Size", "contsize"],
+    ["Planting Type", "planting_type"],
+    ["Qty", "qty"],
+    ["Source Code", "source_code"],
+    ["Lot Code", "lotcode"],
+    ["From LocationCode", "from_locationcode"],
+    ["To LocationCode", "to_locationcode"],
+    ["PS Line ID", "ps_line_id"],
+    ["Sub for Itemcode", "sub_from_itemcode"],
+    ["Mother Blocks", "mother_source_blocks"]
+  ];
+  function wrapKeyerText(value, width = 82) {
+    const words = ascii(value).match(new RegExp(".{1," + width + "}(?:\\s+|$)|.{1," + width + "}", "g")) ?? [""];
+    return words.map((word) => word.trim());
+  }
+  function keyerPageStream(slip) {
+    const lines = ["Keyer Slip " + slip.slip_number, ...rowFields.flatMap(([label, key2]) => {
+      const value = Array.isArray(slip[key2]) ? slip[key2].join(", ") : slip[key2];
+      return [label, ...wrapKeyerText(value ?? "\u2014")];
+    })];
+    const step = Math.min(22, Math.floor(685 / lines.length));
+    const size = Math.min(11, Math.max(6, step - 3));
+    const fields4 = lines.map((line, index) => {
+      const font = index === 0 ? 21 : size;
+      return "/F1 " + font + " Tf 1 0 0 1 42 " + (742 - index * step) + " Tm (" + pdfText(line) + ") Tj";
+    });
+    return ["0.07 0.20 0.13 rg 0.07 0.20 0.13 RG", "42 711 m 570 711 l S", "BT", ...fields4, "ET"].join("\n") + "\n";
+  }
+  function keyerPdfObjects(slips) {
+    const pageNumbers = slips.map((_, index) => 4 + index * 2);
+    const objects = [
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [" + pageNumbers.map((number3) => number3 + " 0 R").join(" ") + "] /Count " + slips.length + " >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+    ];
+    for (const [index, slip] of slips.entries()) {
+      const stream = keyerPageStream(slip);
+      objects.push(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + pageSize.join(" ") + "] /Resources << /Font << /F1 3 0 R >> >> /Contents " + (pageNumbers[index] + 1) + " 0 R >>",
+        "<< /Length " + stream.length + " >>\nstream\n" + stream + "endstream"
+      );
+    }
+    return objects;
+  }
+  function buildKeyerSlipPdf(slips) {
+    if (!Array.isArray(slips) || !slips.length || slips.some((slip) => !slip?.slip_number || !slip?.itemcode || !Number.isSafeInteger(slip.qty) || slip.qty <= 0)) throw new TypeError("Select confirmed keyer slips.");
+    let document2 = "%PDF-1.4\n";
+    const offsets = [0];
+    for (const [index, body] of keyerPdfObjects(slips).entries()) {
+      offsets.push(document2.length);
+      document2 += index + 1 + " 0 obj\n" + body + "\nendobj\n";
+    }
+    return new TextEncoder().encode(document2 + "xref\n0 " + offsets.length + "\n0000000000 65535 f \n" + offsets.slice(1).map((offset) => String(offset).padStart(10, "0") + " 00000 n \n").join("") + "trailer\n<< /Size " + offsets.length + " /Root 1 0 R >>\nstartxref\n" + document2.length + "\n%%EOF\n");
+  }
+
+  // src/services/production-prop-transport.js
+  var commandReads = /* @__PURE__ */ new Set(["permissions", "inventory", "shortages", "keying_slips", "lineage"]);
+  async function sendProductionProp(context, action, input2 = {}) {
+    if (!context.active() || !context.client) throw new Error("The Production session has changed.");
+    const read = commandReads.has(action);
+    const response = await context.client.rpc("staging_prop_ops_v1", {
+      p_farm: context.farm,
+      p_action: action,
+      p_input: input2
+    }).abortSignal(AbortSignal.timeout(read ? 12e3 : 18e3));
+    if (!context.active()) throw new Error("The Production session has changed.");
+    if (response.error) {
+      const error = new Error(response.error.message || "Production Prop is unavailable.");
+      error.code = response.error.code;
+      throw error;
+    }
+    if (!read && (response.data?.command_id !== input2.command_id || (response.data?.bay ?? response.data?.slip)?.warehouse_id !== context.farm)) {
+      throw new Error("The service did not confirm this Prop command.");
+    }
+    return response.data;
+  }
+
+  // src/views/production-prop-fields.js
+  var htmlEntities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  var editableFields = [
+    ["itemcode", "Itemcode", "text", true],
+    ["commonname", "Common Name", "text"],
+    ["variety_code", "Variety code", "text"],
+    ["contsize", "Container size", "text", true],
+    ["plant_group_code", "Plant group", "text"],
+    ["greenhouse_code", "Greenhouse", "text", true],
+    ["bay_code", "Bay", "text", true],
+    ["tray_count", "Tray count", "number", true],
+    ["cells_per_tray", "Cells per tray", "number", true],
+    ["stick_date", "Stick date", "date"],
+    ["ready_date", "Ready date", "date"],
+    ["pull_window_label", "Pull window", "text"],
+    ["care_schedule_note", "Care schedule note", "text"],
+    ["mother_source_blocks", "Mother blocks (comma separated)", "text"],
+    ["trial_treatment_tag", "Biological / Trial Tag", "text"],
+    ["flag_marker_note", "Flag marker note", "text"],
+    ["reserved_order_note", "Reserved order note", "text"]
+  ];
+  var stages3 = [
+    ["mother_cuttings", "Mother cuttings"],
+    ["stuck_unrooted", "Stuck unrooted"],
+    ["rooted_liner", "Rooted liner"],
+    ["potted_prop_hold", "Potted Prop hold"]
+  ];
+  function escapePropMarkup(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (character) => htmlEntities[character]);
+  }
+  function propControl(name, label, type, value, required = false, extras = "") {
+    return "<label>" + escapePropMarkup(label) + '<input name="' + name + '" type="' + type + '" value="' + escapePropMarkup(value) + '"' + (required ? " required" : "") + extras + "></label>";
+  }
+  function propStageOptions(stage) {
+    const choices = stage === "field_return_watch" ? [...stages3, [stage, "Field return watch"]] : stages3;
+    return '<label>Stage<select name="prop_stage">' + choices.map(([value, label]) => '<option value="' + value + '"' + (value === stage ? " selected" : "") + ">" + label + "</option>").join("") + "</select></label>";
+  }
+  function propFormFields(bay, operation, today) {
+    if (operation === "upsert_bay") {
+      const fields4 = editableFields.map(([name, label, type, required]) => propControl(
+        name,
+        label,
+        type,
+        Array.isArray(bay[name]) ? bay[name].join(", ") : bay[name],
+        required,
+        type === "number" ? ' min="0" step="1"' : ' maxlength="500"'
+      ));
+      return propStageOptions(bay.prop_stage) + fields4.join("");
+    }
+    if (operation === "root_sample") return propControl(
+      "sampled_rooted_pct",
+      "Sampled rooted %",
+      "number",
+      bay.sampled_rooted_pct,
+      true,
+      ' min="0" max="100" step="0.01"'
+    );
+    if (operation === "prehaul_pull") return propControl("qty", "Target liners", "number", "", true, ' min="1" step="1"') + propControl("target_date", "Target planting date", "date", today, true) + propControl("to_locationcode", "Destination LocationCode", "text", "") + '<p data-prop-calculation role="status"></p><label class="prop-checkbox" data-prop-early hidden><input name="confirm_early" type="checkbox"> Confirm pull more than 14 days early</label>';
+    if (operation === "field_tray_return") return propControl("itemcode", "Confirm itemcode", "text", "", true) + propControl("greenhouse_code", "Confirm greenhouse", "text", "", true) + propControl("bay_code", "Confirm bay", "text", "", true) + propControl("tray_count", "Trays returned", "number", "", true, ' min="1" step="1"');
+    if (operation === "reserve_line") return propControl("ps_line_id", "PS Line ID", "text", "", true) + propControl("qty", "Liners to reserve", "number", "", true, ' min="1" step="1"') + propControl("reserved_order_note", "Reserved order note", "text", bay.reserved_order_note);
+    return "";
+  }
+  function readPropFields(form) {
+    const data2 = new FormData(form);
+    const numbers = /* @__PURE__ */ new Set(["tray_count", "cells_per_tray", "sampled_rooted_pct", "qty"]);
+    return Object.fromEntries([...data2.entries()].map(([name, value]) => {
+      if (name === "mother_source_blocks") return [name, value.split(",").map((block) => block.trim()).filter(Boolean)];
+      if (name === "confirm_early") return [name, true];
+      if (numbers.has(name)) return [name, value === "" ? null : Number(value)];
+      return [name, value === "" ? null : value];
+    }));
+  }
+
+  // src/views/production-prop-cards.js
+  function control(text3, operation, identity = "", qualifier = "") {
+    return '<button type="button" data-prop-action="' + operation + '" data-prop-id="' + escapePropMarkup(identity) + '" data-prop-qualifier="' + escapePropMarkup(qualifier) + '">' + escapePropMarkup(text3) + "</button>";
+  }
+  function renderPropBay(bay, writable, step) {
+    const id = bay.prop_lot_id;
+    const labels2 = [bay.commonname, bay.contsize, bay.prop_location_display, bay.erp_bridge_loc].filter(Boolean).join(" \xB7 ");
+    const rows = "<p>" + escapePropMarkup(labels2) + "</p><p>" + escapePropMarkup(bay.prop_stage.replaceAll("_", " ")) + " \xB7 " + escapePropMarkup(bay.usable_liner_qty) + " usable liners" + (bay.sampled_rooted_pct === null ? "" : " \xB7 " + escapePropMarkup(bay.sampled_rooted_pct) + "% rooted") + "</p>";
+    const details = [
+      bay.mother_source_blocks?.join(", "),
+      bay.reserved_ps_line_id,
+      bay.flag_marker_note,
+      bay.trial_treatment_tag,
+      bay.reserved_order_note,
+      bay.pull_window_label,
+      bay.care_schedule_note
+    ].filter(Boolean).map((value) => "<p>" + escapePropMarkup(value) + "</p>").join("");
+    const watch = bay.return_watch_until ? '<p class="prop-watch">Return watch until ' + escapePropMarkup(bay.return_watch_until) + "</p>" : "";
+    const edits = writable && step === "inventory" ? control("Edit Bay Group", "upsert_bay", id) + control("Update Rooted %", "root_sample", id) + (bay.reserved_ps_line_id ? control("Release reservation", "release_sub", id) : control("Reserve", "reserve_line", id)) : "";
+    const pulls = writable && step === "pulls" ? control("Calculate tray pull", "prehaul_pull", id) + (bay.prehaul_trays > 0 ? control("Check in field return", "field_tray_return", id) : "") : "";
+    return '<article class="prop-card" data-prop-bay="' + escapePropMarkup(id) + '"><h4>' + escapePropMarkup(bay.itemcode) + "</h4>" + rows + watch + details + '<div class="prop-actions">' + edits + pulls + control("View lineage", "lineage", bay.itemcode) + "</div></article>";
+  }
+  function renderPropShortage(row, writable) {
+    const choices = row.candidates.map((candidate) => "<li><span>" + escapePropMarkup(candidate.itemcode) + " \xB7 " + escapePropMarkup(candidate.prop_location_display) + " \xB7 " + escapePropMarkup(candidate.surplus) + " surplus \xB7 $" + escapePropMarkup(candidate.unit_price) + (candidate.one_year_holdover ? " \xB7 1-Yr Holdover" : "") + "</span>" + (writable ? control("Allocate Sub", "allocate_sub", candidate.prop_lot_id, row.schedule_row_id) : "") + "</li>").join("");
+    return '<article class="prop-card"><h4>' + escapePropMarkup(row.itemcode) + " \xB7 " + escapePropMarkup(row.commonname) + "</h4><p>" + escapePropMarkup(row.planting_type) + " \xB7 " + escapePropMarkup(row.contsize) + " \xB7 " + escapePropMarkup(row.target_date) + " \xB7 " + escapePropMarkup(row.shortage_qty) + " liners short</p><p>PS Line ID " + escapePropMarkup(row.ps_line_id) + "</p>" + (choices ? "<ul>" + choices + "</ul>" : "<p>No verified same-farm surplus.</p>") + "</article>";
+  }
+  function renderPropSlip(slip, writable) {
+    const keyed = slip.keying_status === "keyed";
+    const from = slip.from_locationcode || "\u2014";
+    const to = slip.to_locationcode || "\u2014";
+    return '<article class="prop-card"><h4>' + escapePropMarkup(slip.slip_number) + "</h4><p>" + escapePropMarkup(slip.itemcode) + " \xB7 " + escapePropMarkup(slip.planting_type) + " \xB7 " + escapePropMarkup(slip.qty) + " \xB7 " + escapePropMarkup(from) + " \u2192 " + escapePropMarkup(to) + "</p><p>PS Line ID " + escapePropMarkup(slip.ps_line_id || "\u2014") + "</p><p>" + escapePropMarkup(slip.created_at?.slice(0, 10)) + " \xB7 " + (keyed ? "Keyed" : "Pending keying") + '</p><div class="prop-actions">' + control("Download PDF", "pdf", slip.slip_id) + (writable ? control(keyed ? "Mark Pending" : "Mark Keyed", "keying_status", slip.slip_id) : "") + "</div></article>";
+  }
+  function renderPropTrace(payload) {
+    const events = payload.events.map((event) => '<article class="prop-card"><h4>' + escapePropMarkup(event.itemcode) + " \xB7 " + escapePropMarkup(event.event_type.replaceAll("_", " ")) + "</h4><p>" + escapePropMarkup(event.mother_source_blocks?.join(", ") || "\u2014") + " \u2192 " + escapePropMarkup(event.from_prop_loc || "\u2014") + " \u2192 " + escapePropMarkup(event.to_field_locationcode || "\u2014") + "</p><p>PS Line ID " + escapePropMarkup(event.ps_line_id || "\u2014") + " \xB7 " + escapePropMarkup(event.created_at?.slice(0, 10)) + "</p><p>" + escapePropMarkup(event.notes) + "</p></article>");
+    const lab = payload.health.lab.map((row) => "<li>" + escapePropMarkup(row.diagnosis || row.review_status) + " \xB7 " + escapePropMarkup(row.locationcode) + "</li>");
+    const ai = payload.health.ai.map((row) => "<li>" + escapePropMarkup(row.corrected_diagnosis || row.diagnosis) + "</li>");
+    return (events.join("") || "<p>No Prop lineage for this item.</p>") + (ai.length ? '<section class="prop-card"><h4>AI Review</h4><ul>' + ai.join("") + "</ul></section>" : "") + (lab.length ? '<section class="prop-card"><h4>Lab diagnoses</h4><ul>' + lab.join("") + "</ul></section>" : "");
+  }
+
+  // src/views/production-prop-events.js
+  function submitPropForm(state, event, actions) {
+    const form = event.target;
+    if (!form.matches("[data-prop-command],[data-prop-query]")) return;
+    event.preventDefault();
+    const input2 = readPropFields(form);
+    if (form.matches("[data-prop-query]")) {
+      if (state.step === "lineage") state.item = input2.itemcode;
+      else state.range = input2;
+      void actions.loadPropStep(state);
+      return;
+    }
+    const bay = state.bays.find((row) => row.prop_lot_id === form.dataset.propId);
+    if (bay) Object.assign(input2, { prop_lot_id: bay.prop_lot_id, expected_updated_at: bay.updated_at });
+    void actions.sendPropWrite(state, form.dataset.propCommand, input2, form);
+  }
+  function mountPropEventHandlers(state, actions) {
+    state.root.onsubmit = (event) => submitPropForm(state, event, actions);
+    state.root.onclick = (event) => handleProductionPropClick(state, event, actions);
+    state.root.oninput = (event) => {
+      if (event.target.matches("[data-prop-filter]")) {
+        state.filter = event.target.value;
+        actions.paintPropRows(state);
+      }
+      const form = event.target.closest('[data-prop-command="prehaul_pull"]');
+      if (form) actions.updatePropCalculation(state, form);
+    };
+    state.root.onchange = (event) => {
+      if (event.target.matches("[data-prop-slip-status]")) {
+        state.slipStatus = event.target.value;
+        actions.paintPropRows(state);
+      }
+      if (event.target.matches("[data-prop-slip-farm]")) {
+        state.slipFarm = event.target.value;
+        state.slips = [];
+        actions.paintPropRows(state);
+        void actions.loadPropStep(state);
+      }
+    };
+  }
+  function handleProductionPropClick(state, event, actions) {
+    const control2 = event.target.closest("[data-prop-step],[data-prop-action]");
+    if (!control2 || !actions.isCurrent(state)) return;
+    if (control2.dataset.propStep) {
+      actions.showPropStep(state, control2.dataset.propStep);
+      return;
+    }
+    const { propAction: action, propId: id, propQualifier: qualifier } = control2.dataset;
+    if (action === "cancel") {
+      state.root.querySelector("[data-prop-editor]").replaceChildren();
+      return;
+    }
+    if (action === "lineage") {
+      state.item = id;
+      state.previousStep = state.step;
+      actions.showPropStep(state, "lineage");
+      return;
+    }
+    if (action === "packet") {
+      actions.savePropPdf(state, actions.matchingSlips(state));
+      return;
+    }
+    if (action === "pdf") {
+      actions.savePropPdf(state, state.slips.filter((slip) => slip.slip_id === id));
+      return;
+    }
+    if (action === "keying_status") {
+      const slip = state.slips.find((row) => row.slip_id === id);
+      if (!slip) return;
+      const keying_status = slip.keying_status === "keyed" ? "pending_keying" : "keyed";
+      void actions.sendPropWrite(state, action, { slip_id: id, keying_status });
+      return;
+    }
+    if (action === "allocate_sub" || action === "release_sub") {
+      void actions.changePropReservation(state, action, id, qualifier);
+      return;
+    }
+    if (state.writable && actions.isEditorAction(action)) actions.openPropEditor(state, action, id);
+  }
+
+  // src/views/production-prop-workspace.js
+  var mounts2 = /* @__PURE__ */ new WeakMap();
+  var stepLabels = {
+    inventory: "Prop Bay Inventory & 5C Lookup",
+    shortages: "Shortage Radar & Sub Finder",
+    pulls: "Root-% Pulls & 21-Day Return Watch",
+    lineage: "Mother-Block Lineage",
+    keying_slips: "Keyer Slips & PDFs"
+  };
+  var commandLabels2 = {
+    upsert_bay: "Save Bay Group",
+    root_sample: "Save Rooted %",
+    prehaul_pull: "Record tray pull",
+    field_tray_return: "Check in field return",
+    reserve_line: "Reserve for planting"
+  };
+  var readForStep = { inventory: "inventory", pulls: "inventory", shortages: "shortages", keying_slips: "keying_slips" };
+  var itemLookup = '<input type="search" data-prop-filter aria-label="Filter Prop bays" placeholder="Item, GH \xB7 Bay, 5C, mother block, PS line">';
+  function dayISO(addDays = 0) {
+    const now = /* @__PURE__ */ new Date();
+    return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + addDays)).toISOString().slice(0, 10);
+  }
+  function isCurrent(state) {
+    return state.context.active() && state.root.isConnected && mounts2.get(state.root) === state;
+  }
+  function dateFields(state) {
+    return '<form data-prop-query><label>From<input type="date" name="from" required value="' + escapePropMarkup(state.range.from) + '"></label><label>Through<input type="date" name="through" required value="' + escapePropMarkup(state.range.through) + '"></label><button type="submit">Apply dates</button></form>';
+  }
+  function panelControls(state) {
+    if (state.step === "inventory") return itemLookup + (state.writable ? '<button type="button" data-prop-action="upsert_bay">+ Add Bay Group</button>' : "");
+    if (state.step === "pulls") return itemLookup;
+    if (state.step === "lineage") return '<form data-prop-query><label>Itemcode<input name="itemcode" required value="' + escapePropMarkup(state.item) + '"></label><button type="submit">Trace item</button></form>';
+    if (state.step === "shortages") return dateFields(state);
+    if (state.step !== "keying_slips") return "";
+    const farms = state.farms.map((farm) => "<option" + (farm === state.slipFarm ? " selected" : "") + ">" + escapePropMarkup(farm) + "</option>").join("");
+    return dateFields(state) + "<label>Farm<select data-prop-slip-farm>" + farms + '</select></label><label>Status<select data-prop-slip-status><option value="">All statuses</option><option value="pending_keying">Pending Keying</option><option value="keyed">Keyed</option></select></label><button type="button" data-prop-action="packet">Download PDF packet</button>';
+  }
+  function propStatus(state, text3) {
+    state.root.querySelector("[data-prop-status]").textContent = text3;
+  }
+  function renderMatchingPropBays(state) {
+    return state.bays.filter((row) => matchesPropBay(row, state.filter)).map((row) => renderPropBay(row, state.writable, state.step)).join("") || "<p>No matching Prop bays.</p>";
+  }
+  function visiblePropRows(state) {
+    if (state.step === "lineage") return state.trace ? renderPropTrace(state.trace) : "";
+    if (state.step === "inventory" || state.step === "pulls") return renderMatchingPropBays(state);
+    const rows = state.step === "shortages" ? state.shortages : matchingSlips(state);
+    const draw = state.step === "shortages" ? renderPropShortage : renderPropSlip;
+    return rows.map((row) => draw(row, state.writable)).join("") || (state.step === "shortages" ? "<p>No LD or BR shortages in this date range.</p>" : "<p>No matching Keyer Slips.</p>");
+  }
+  function paintPropRows(state) {
+    state.root.querySelector("[data-prop-rows]").innerHTML = visiblePropRows(state);
+  }
+  function showPropStep(state, step) {
+    state.step = step;
+    state.filter = "";
+    state.trace = null;
+    const home = state.root.querySelector("[data-prop-steps]");
+    home.hidden = Boolean(step);
+    state.root.querySelector("[data-prop-heading]").textContent = step ? stepLabels[step] : "";
+    state.root.querySelector("[data-prop-controls]").innerHTML = panelControls(state);
+    state.root.querySelector("[data-prop-rows]").replaceChildren();
+    state.root.querySelector("[data-prop-editor]").replaceChildren();
+    propStatus(state, "");
+    if (step) void loadPropStep(state);
+  }
+  function matchingSlips(state) {
+    return state.slips.filter((row) => !state.slipStatus || row.keying_status === state.slipStatus);
+  }
+  async function loadPropStep(state) {
+    const step = state.step, slot = ++state.generation;
+    const action = readForStep[step] || step === "lineage" && state.item && "lineage";
+    if (!action) return;
+    const context = step === "keying_slips" ? { ...state.context, farm: state.slipFarm } : state.context;
+    propStatus(state, "Loading\u2026");
+    try {
+      const data2 = await sendProductionProp(context, action, { ...state.range, itemcode: state.item });
+      if (!isCurrent(state) || slot !== state.generation || step !== state.step) return;
+      const resultKey = { inventory: "bays", shortages: "shortages", keying_slips: "slips", lineage: "trace" }[action];
+      state[resultKey] = data2;
+      paintPropRows(state);
+      propStatus(state, "");
+    } catch (error) {
+      if (isCurrent(state) && slot === state.generation) propStatus(state, error.message);
+    }
+  }
+  function openPropEditor(state, action, id) {
+    const current2 = state.bays.find((row) => row.prop_lot_id === id);
+    if (id && !current2) return;
+    const bay = current2 ?? { prop_stage: "mother_cuttings" };
+    const editor = state.root.querySelector("[data-prop-editor]");
+    editor.innerHTML = '<form data-prop-command="' + action + '" data-prop-id="' + escapePropMarkup(id) + '" class="prop-card"><h4>' + escapePropMarkup(current2?.prop_location_display || "New Prop bay") + "</h4>" + propFormFields(bay, action, dayISO()) + '<div class="prop-actions"><button type="submit">' + escapePropMarkup(commandLabels2[action]) + '</button><button type="button" data-prop-action="cancel">Cancel</button></div></form>';
+    editor.querySelector("input,select")?.focus();
+  }
+  function updatePropCalculation(state, form) {
+    const fields4 = readPropFields(form);
+    const bay = state.bays.find((row) => row.prop_lot_id === form.dataset.propId);
+    const trays = calculatePropTrays(fields4.qty, bay?.cells_per_tray, bay?.sampled_rooted_pct);
+    const early = propDaysBetween(dayISO(), fields4.target_date) > 14;
+    form.querySelector("[data-prop-calculation]").textContent = trays === null ? "Enter a target for a sampled bay." : trays + " trays to pull at " + bay.sampled_rooted_pct + "% rooted.";
+    form.querySelector("[data-prop-early]").hidden = !early;
+    form.elements.confirm_early.required = early;
+  }
+  function savePropPdf(state, slips) {
+    if (!slips.length) {
+      propStatus(state, "Select Keyer Slips to download.");
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([buildKeyerSlipPdf(slips)], { type: "application/pdf" }));
+    const link = state.root.ownerDocument.createElement("a");
+    link.href = url;
+    link.download = (slips.length === 1 ? slips[0].slip_number : "Keyer-Slips-" + state.slipFarm) + ".pdf";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1e3);
+  }
+  async function sendPropWrite(state, action, input2, form) {
+    if (!state.writable || state.pending) return;
+    const context = action === "keying_status" ? { ...state.context, farm: state.slipFarm } : state.context;
+    const payload = JSON.stringify(input2);
+    const command2 = state.retry?.payload === payload && state.retry.action === action ? state.retry.id : crypto.randomUUID();
+    state.retry = { id: command2, payload, action };
+    state.pending = true;
+    if (form) form.querySelector("button[type=submit]").disabled = true;
+    try {
+      const result = await sendProductionProp(context, action, { ...input2, command_id: command2 });
+      if (!isCurrent(state)) return;
+      state.retry = null;
+      form?.remove();
+      await loadPropStep(state);
+      if (isCurrent(state)) propStatus(state, result.trays_to_pull ? result.trays_to_pull + " tray pull confirmed." : "Saved.");
+    } catch (error) {
+      if (isCurrent(state)) propStatus(state, error.message);
+    } finally {
+      state.pending = false;
+      if (form?.isConnected) form.querySelector("button[type=submit]").disabled = false;
+    }
+  }
+  async function changePropReservation(state, action, id, qualifier) {
+    if (!state.writable || state.pending) return;
+    const line = state.shortages.find((row) => row.schedule_row_id === qualifier);
+    const candidate = line?.candidates.find((row) => row.prop_lot_id === id);
+    if (action === "allocate_sub" && !candidate) return;
+    try {
+      const bays = action === "allocate_sub" ? await sendProductionProp(state.context, "inventory") : state.bays;
+      if (!isCurrent(state)) return;
+      const bay = bays.find((row) => row.prop_lot_id === id);
+      if (!bay) {
+        propStatus(state, "The selected Prop bay changed.");
+        return;
+      }
+      await sendPropWrite(state, action, {
+        prop_lot_id: id,
+        expected_updated_at: bay.updated_at,
+        ps_line_id: line?.ps_line_id ?? bay.reserved_ps_line_id,
+        schedule_row_id: qualifier || null,
+        qty: candidate ? Math.min(line.shortage_qty, candidate.surplus) : null
+      });
+    } catch (error) {
+      if (isCurrent(state)) propStatus(state, error.message);
+    }
+  }
+  async function mountProductionProp(host, context) {
+    const root = host.ownerDocument.createElement("section");
+    root.className = "production-prop";
+    root.setAttribute("aria-label", "Prop");
+    root.innerHTML = '<nav data-prop-steps aria-label="Prop work types">' + Object.entries(stepLabels).map(([step, label]) => '<button type="button" data-prop-step="' + step + '">' + escapePropMarkup(label) + "</button>").join("") + '</nav><h3 data-prop-heading></h3><div data-prop-controls></div><p data-prop-status role="status"></p><div data-prop-editor></div><div data-prop-rows></div>';
+    host.append(root);
+    const state = {
+      root,
+      context,
+      step: "",
+      item: "",
+      filter: "",
+      generation: 0,
+      slipFarm: context.farm,
+      slipStatus: "",
+      bays: [],
+      shortages: [],
+      slips: [],
+      range: { from: dayISO(-14), through: dayISO(60) }
+    };
+    mounts2.set(root, state);
+    root.querySelector("[data-prop-steps]").hidden = true;
+    try {
+      const permission = await sendProductionProp(context, "permissions");
+      if (!isCurrent(state)) return;
+      if (permission.warehouse_id !== context.farm || permission.level === "HIDDEN") {
+        propStatus(state, "Prop access is unavailable for this farm.");
+        return;
+      }
+      state.writable = permission.level === "FULL_EDIT";
+      state.farms = permission.farms;
+      root.querySelector("[data-prop-steps]").hidden = false;
+      mountPropEventHandlers(state, {
+        isCurrent,
+        loadPropStep,
+        sendPropWrite,
+        paintPropRows,
+        updatePropCalculation,
+        showPropStep,
+        savePropPdf,
+        matchingSlips,
+        changePropReservation,
+        openPropEditor,
+        isEditorAction: (action) => Object.hasOwn(commandLabels2, action)
+      });
+    } catch (error) {
+      if (isCurrent(state)) propStatus(state, error.message);
+    }
+  }
+  function backProductionProp(owner) {
+    const state = mounts2.get(owner?.querySelector(".production-prop"));
+    if (!state?.step) return false;
+    const editor = state.root.querySelector("[data-prop-editor]");
+    if (editor.firstChild) {
+      editor.replaceChildren();
+      return true;
+    }
+    const previous = state.step === "lineage" ? state.previousStep : "";
+    state.previousStep = "";
+    showPropStep(state, previous || "");
+    return true;
+  }
+
   // src/ui/staging-production-home.js
+  var propOpenedFromProduction = false;
+  function openProductionPropFromHub() {
+    if (!canUseBloomscapesWorkStudio() || !canAccessView("production")) return false;
+    propOpenedFromProduction = true;
+    openBloomscapesFieldWorkStudio("prop");
+    return true;
+  }
+  function mountStudioProp(menu, panel, context) {
+    const back = document.createElement("button");
+    back.hidden = true;
+    back.dataset.moduleBack = "";
+    back.onclick = () => {
+      panel.replaceChildren();
+      delete panel.dataset.studioPhase;
+      menu.hidden = false;
+      if (propOpenedFromProduction) {
+        propOpenedFromProduction = false;
+        fastBackToView("grower-inspections");
+      } else syncGlobalHeaderChrome({ reason: "prop-close", force: true });
+    };
+    panel.replaceChildren(back);
+    syncGlobalHeaderChrome({ reason: "prop-open", force: true });
+    return mountProductionProp(panel, context);
+  }
   var icons = {
     grower: "M12 22v-9m0 3C5 16 3 11 3 5c6 0 10 3 9 11Zm0-3c0-6 3-9 9-10 1 6-2 10-9 10Z",
     pest: "M8 7V5l4-3 4 3v2M7 9 3 6m14 3 4-3M6 13H2m16 0h4M7 17l-4 3m14-3 4 3M12 7v14m0 0c-4 0-6-3-6-7s2-7 6-7 6 3 6 7-2 7-6 7Z",
     review: "M10 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8Zm6-2 5 5M7 10l2 2 4-4",
-    scout: "M9 5H5v16h14V5h-4M9 3h6v4H9V3Zm-1 9h8m-8 4h6"
+    scout: "M9 5H5v16h14V5h-4M9 3h6v4H9V3Zm-1 9h8m-8 4h6",
+    prop: "M4 18h16M5 18v3h14v-3M12 18v-7M12 13C7 13 5 9 5 5c4 0 7 3 7 8Zm0-2c0-4 3-7 7-7 0 4-2 7-7 7Z"
   };
   function tile(key2, title, open2) {
-    const control = button(null, open2);
-    control.className = "home-module-tile";
-    control.dataset.productionTile = key2;
+    const control2 = button(null, open2);
+    control2.className = "home-module-tile";
+    control2.dataset.productionTile = key2;
     const ns = "http://www.w3.org/2000/svg";
     const icon = document.createElementNS(ns, "svg");
     for (const [name, value] of Object.entries({
@@ -5346,20 +5897,20 @@
     const line = document.createElementNS(ns, "path");
     line.setAttribute("d", icons[key2]);
     icon.append(line);
-    control.append(icon, el("span", title));
-    return control;
+    control2.append(icon, el("span", title));
+    return control2;
   }
   function refreshChrome2() {
     if (typeof setMainAreaScrollTop === "function") setMainAreaScrollTop(0);
     if (typeof syncGlobalHeaderChrome === "function") syncGlobalHeaderChrome({ reason: "production-hub", force: true });
   }
-  function mountPanel(frame, grid, key2, label, mount, control) {
+  function mountPanel(frame, grid, key2, label, mount, control2) {
     const panel = el("section", null, { "data-production-panel": key2, "aria-label": label });
     const back = button(null, () => {
       panel.hidden = true;
       grid.hidden = false;
       refreshChrome2();
-      control.focus({ preventScroll: true });
+      control2.focus({ preventScroll: true });
     });
     back.className = "grower-detail-back-target";
     back.dataset.secondaryBack = "true";
@@ -5372,14 +5923,15 @@
   }
   function appendHubTile(frame, grid, [key2, label, mount]) {
     let panel;
-    const control = tile(key2, label, () => {
-      panel ??= mountPanel(frame, grid, key2, label, mount, control);
+    const control2 = tile(key2, label, () => {
+      if (key2 === "prop" && openProductionPropFromHub()) return;
+      panel ??= mountPanel(frame, grid, key2, label, mount, control2);
       grid.hidden = true;
       panel.hidden = false;
       panel.dispatchEvent(new Event("production-panel-enter"));
       refreshChrome2();
     });
-    grid.append(control);
+    grid.append(control2);
   }
   function mountProductionTileHub(frame, title, choices) {
     const grid = el("div", null, { "data-production-hub": "", "aria-label": title, role: "group" });
@@ -5432,6 +5984,7 @@
     const frame = el("section", null, { class: "grower-workspace-drill", "aria-label": "Production" });
     const scoped = { ...context, active: () => context.active() && frame.isConnected };
     const choices = [];
+    choices.push(["prop", "Prop", (panel) => void mountProductionProp(panel, scoped)]);
     if (grower?.view_grower_tab === "Y") choices.push(["grower", "Grower", (panel) => mountGrowerWorkspace(panel, scoped, grower)]);
     if (pest.pest !== "HIDDEN" || pest.scout !== "HIDDEN") choices.push(["pest", "Pest Control", (panel) => mountProductionPest(panel, scoped)]);
     root.append(frame);
@@ -5550,6 +6103,8 @@
     unmountManagerSchedule: unmountManagersProdScheduleShell,
     checkStagingProductionAccess,
     mountStagingProduction,
-    stagingProductionAllowed
+    stagingProductionAllowed,
+    backProductionProp,
+    mountStudioProp
   });
 })();
