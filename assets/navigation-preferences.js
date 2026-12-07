@@ -1,13 +1,13 @@
 'use strict';
 {
     const root = typeof window !== 'undefined' ? window : globalThis;
-    const DEFAULT_SHORTCUTS = Object.freeze(['drive', 'eval_reports_2', 'docks', 'request']);
-    const ADMIN_SHORTCUTS = Object.freeze(['drive', 'eval_reports_2', 'docks', 'request']);
+    const DEFAULT_SHORTCUTS = Object.freeze(['drive', 'managers', 'docks', 'request']);
+    const RETIRED_REPORT_ROUTES = new Set(['reports','eval2','eval-reports','eval-reports-2','eval_reports_2','manager-eval-reports']);
     const FULL_APP_ADMINISTRATORS = new Set(['dylan_collyge', 'megan_kelly', 'jd_jones']);
     const FIXED_VIEWS = new Set(['menu', 'home', 'communication', 'aura', 'bloom']);
-    const ICONS = { aura: 'ph-microphone', drive: 'ph-car', tasks: 'ph-clipboard-text', docks: 'ph-truck', request: 'ph-list-checks', bloom: 'ph-handbag', sales: 'ph-handshake', 'sales-office': 'ph-desktop', 'historical-requests': 'ph-clock-counter-clockwise', 'request-history': 'ph-clock-counter-clockwise', 'sales-credit': 'ph-receipt', 'credit-request': 'ph-check-square', 'sales-inventory': 'ph-storefront', production: 'ph-plant', managers: 'ph-users-three', reports: 'ph-chart-bar', av: 'ph-notebook', 'hl-order': 'ph-truck', 'bunch-note': 'ph-notepad', eval_reports_2: 'ph-chart-line-up', 'manager-eval-reports': 'ph-chart-bar', 'inventory-suggestion': 'ph-lightbulb', 'inv-consolidation': 'ph-arrows-in-line-horizontal', 'request-sales-impact': 'ph-currency-dollar', 'archive-requests': 'ph-clock-counter-clockwise', 'archive-orders': 'ph-package', 'archive-reserves': 'ph-bookmark', 'archive-drive': 'ph-car', 'queue-pending': 'ph-list-checks', 'queue-suspend': 'ph-pause-circle', 'queue-moves': 'ph-map-pin', 'queue-recount': 'ph-counter-clockwise', 'queue-eval-work': 'ph-clipboard-text', 'queue-shear-list': 'ph-scissors', 'queue-bunch-notes': 'ph-notepad', 'queue-bunch-count-review': 'ph-check-circle' };
+    const ICONS = { aura: 'ph-microphone', drive: 'ph-car', tasks: 'ph-clipboard-text', docks: 'ph-truck', request: 'ph-list-checks', bloom: 'ph-handbag', sales: 'ph-handshake', 'sales-office': 'ph-desktop', 'historical-requests': 'ph-clock-counter-clockwise', 'request-history': 'ph-clock-counter-clockwise', 'sales-credit': 'ph-receipt', 'credit-request': 'ph-check-square', 'sales-inventory': 'ph-storefront', production: 'ph-plant', managers: 'ph-users-three', av: 'ph-notebook', 'hl-order': 'ph-truck', 'bunch-note': 'ph-notepad', 'inventory-suggestion': 'ph-lightbulb', 'inv-consolidation': 'ph-arrows-in-line-horizontal', 'request-sales-impact': 'ph-currency-dollar', 'archive-requests': 'ph-clock-counter-clockwise', 'archive-orders': 'ph-package', 'archive-reserves': 'ph-bookmark', 'archive-drive': 'ph-car', 'queue-pending': 'ph-list-checks', 'queue-suspend': 'ph-pause-circle', 'queue-moves': 'ph-map-pin', 'queue-recount': 'ph-counter-clockwise', 'queue-eval-work': 'ph-clipboard-text', 'queue-shear-list': 'ph-scissors', 'queue-bunch-notes': 'ph-notepad', 'queue-bunch-count-review': 'ph-check-circle' };
     const FOOTER_IDS = { aura: 'footer-aura-btn', menu: 'footer-menu-btn', home: 'footer-home-btn', communication: 'footer-communication-btn', drive: 'footer-drive-btn', tasks: 'footer-tasks-btn', managers: 'footer-managers-btn', docks: 'footer-docks-btn', request: 'footer-request-btn', bloom: 'footer-cart-btn' };
-    const LABELS = { 'historical-requests':'Historical', av:'AV', 'hl-order':'HL Order', 'sales-office':'Sales Office', 'sales-inventory':'Inventory', production:'Production', 'take-back':'Take Back', 'weather-hold':'Weather Hold', 'shear-list':'Shear List', qc:'QC', office:'Office', aura: 'AURA', drive: 'Drive', tasks: 'Tasks', docks: 'Docks', request: 'Que', managers: 'Manager', bloom: 'Bloom', home: 'Home', menu: 'Menu', communication: 'Push to Talk', eval_reports_2: 'Reports', 'manager-eval-reports': 'Eval Reports', 'inventory-suggestion': 'Inventory Suggestion', 'inv-consolidation': 'Inv Consolidation', 'request-sales-impact': 'Request Sales Impact ($)', 'archive-requests': 'Historical Requests', 'archive-orders': 'Historical SOC Open Orders', 'archive-reserves': 'Historical SOC Reserves', 'archive-drive': 'Historical Drive Around', 'queue-pending': 'Que · Request', 'queue-suspend': 'Que · Suspend', 'queue-moves': 'Que · Location Moves', 'queue-recount': 'Que · Recount', 'queue-eval-work': 'Que · Eval Work', 'queue-shear-list': 'Que · Shear List', 'queue-bunch-notes': 'Que · Bunch Notes', 'queue-bunch-count-review': 'Que · Bunch Count Review' };
+    const LABELS = { 'historical-requests':'Historical', av:'AV', 'hl-order':'HL Order', 'sales-office':'Sales Office', 'sales-inventory':'Inventory', production:'Production', 'take-back':'Take Back', 'weather-hold':'Weather Hold', 'shear-list':'Shear List', qc:'QC', office:'Office', aura: 'AURA', drive: 'Drive', tasks: 'Tasks', docks: 'Docks', request: 'Que', managers: 'Manager', bloom: 'Bloom', home: 'Home', menu: 'Menu', communication: 'Push to Talk', 'inventory-suggestion': 'Inventory Suggestion', 'inv-consolidation': 'Inv Consolidation', 'request-sales-impact': 'Request Sales Impact ($)', 'archive-requests': 'Historical Requests', 'archive-orders': 'Historical SOC Open Orders', 'archive-reserves': 'Historical SOC Reserves', 'archive-drive': 'Historical Drive Around', 'queue-pending': 'Que · Request', 'queue-suspend': 'Que · Suspend', 'queue-moves': 'Que · Location Moves', 'queue-recount': 'Que · Recount', 'queue-eval-work': 'Que · Eval Work', 'queue-shear-list': 'Que · Shear List', 'queue-bunch-notes': 'Que · Bunch Notes', 'queue-bunch-count-review': 'Que · Bunch Count Review' };
     const BACKGROUND_REFRESH_MS = 300000;
     let hooks = {}, state = null, inflight = null, generation = 0, bound = false;
     let footerObserver = null, lastFooter = null;
@@ -23,20 +23,22 @@
         const result = [];
         (Array.isArray(values) ? values : DEFAULT_SHORTCUTS).forEach(value => {
             const key = text(value).trim();
-            if (key && !FIXED_VIEWS.has(key) && !result.includes(key) && permitted(key) && result.length < 4) result.push(key);
+            if (key && !RETIRED_REPORT_ROUTES.has(key) && !FIXED_VIEWS.has(key) && !result.includes(key) && permitted(key) && result.length < 4) result.push(key);
         });
         return result;
     }
     function currentState() { return state && state.username.toLowerCase() === username() ? state : null; }
     function entry(view) { return (currentState()?.views || []).find(item => item.view === view); }
     function allowed(view, baseline) {
+        if (RETIRED_REPORT_ROUTES.has(view)) return false;
         const value = entry(view);
         if (!value) return !!baseline;
-        if (view === 'reports' || ['request-history', 'sales-credit', 'credit-request'].includes(view)) return value.allowed === true;
+        if (['request-history', 'sales-credit', 'credit-request'].includes(view)) return value.allowed === true;
         // Leave the deployed permission map intact until a Manager explicitly changes a view.
         return typeof value.override === 'boolean' ? value.allowed === true : !!baseline;
     }
     function permitted(view) {
+        if (RETIRED_REPORT_ROUTES.has(view)) return false;
         if (root.isBloomscapesNavigationPreview?.() || root.isBloomscapesDriveTour?.()) return hooks.canDisplay?.(view) === true;
         const value = entry(view);
         if (fullVisibility()) return typeof hooks.canDisplay === 'function' ? hooks.canDisplay(view) === true : true;
@@ -52,14 +54,13 @@
         if (fullVisibility()) return DEFAULT_SHORTCUTS.slice();
         const saved = currentState() ? currentState().shortcuts : confirmedFooter?.user === username() ? confirmedFooter.shortcuts : undefined;
         const staleAdminShortcuts = usesAdminShortcuts() && Array.isArray(saved) && saved.length === 1 && text(saved[0]).trim() === 'tasks';
-        const fallbackShortcuts = usesAdminShortcuts() ? ADMIN_SHORTCUTS : saved;
-        const chosen = normalizedShortcuts(staleAdminShortcuts || !Array.isArray(saved) || !saved.length ? fallbackShortcuts : saved, permitted);
+        const chosen = normalizedShortcuts(staleAdminShortcuts || !Array.isArray(saved) || !saved.length ? DEFAULT_SHORTCUTS : saved, permitted);
         const display = typeof hooks.displayChoices === 'function' ? hooks.displayChoices() : [];
         return normalizedShortcuts([...chosen,...DEFAULT_SHORTCUTS,...display,...(currentState()?.views || []).filter(item=>item.selectable).map(item=>item.view)],permitted);
     }
     function adopt(value) {
         if (!value || !Array.isArray(value.views) || text(value.username).toLowerCase() !== username()) return;
-        const views = value.views.map(item => item.view === 'eval_reports_2' ? {...item,label:LABELS.eval_reports_2} : item);
+        const views = value.views.filter(item => !RETIRED_REPORT_ROUTES.has(item.view));
         value = {...value,views};
         const changed = JSON.stringify(state) !== JSON.stringify(value);
         if (currentState() && Number(value.footerRevision) < Number(state.footerRevision)) {
@@ -272,7 +273,7 @@
         } catch { container.innerHTML = '<p role="alert">User Access requires a current Manager session. Refresh access or sign in again.</p>'; }
     }
     function mountUnavailableFooterChoice(container, pool, view, index) {
-        const destination = ['menu', 'home', 'drive', 'eval_reports_2', 'communication', 'docks', 'request', 'aura'][index];
+        const destination = ['menu', 'home', 'drive', 'managers', 'communication', 'docks', 'request', 'aura'][index];
         const label = LABELS[destination];
         let button = root.document.getElementById(`footer-${view}`);
         if (!button) {

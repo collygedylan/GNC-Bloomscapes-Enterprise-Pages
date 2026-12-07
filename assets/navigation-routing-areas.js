@@ -1,7 +1,7 @@
 const bloomscapesHomeAreaOverrides = Object.freeze({
-    INVENTORY:area => [...area.views.flatMap(view=>view[0] === 'assigned-items' ? []
-        : [view[0] === 'eval2' ? ['reports','Reports','reports'] : view]),['queue','Que','request']],
-    SALES:area => [...area.views,['sales-av','AV','av']]
+    INVENTORY:area => [...area.views.filter(([key])=>!['assigned-items','eval2'].includes(key)),['queue','Que','request']],
+    QC:area => area.views.filter(([key])=>key!=='smart'),
+    SALES:area => [...area.views.filter(([key])=>key!=='historical'),['sales-av','AV','av']]
 });
 const bloomscapesHomeAreas = BLOOMSCAPES_BUSINESS_AREAS.map(area=>({...area,
     views:bloomscapesHomeAreaOverrides[area.id]?.(area) || area.views
@@ -11,7 +11,6 @@ function openBloomscapesAreaView(area, key) {
     const entry = bloomscapesAreaChoices(area).find(([id]) => id === key);
     if (!entry) return false;
     const [, , view] = entry;
-    if (key === 'reports' && getActiveEvalReportsAccess().scope === 'legacy') return openBloomscapesAreaManagerView('eval2');
     if (view === 'sales') return openBloomscapesAreaSalesSection(key.slice('sales-'.length));
     if (key === 'sales-av') return switchView('av');
     if (view === 'managers') return openBloomscapesAreaManagerView(key);
@@ -97,7 +96,7 @@ function openBloomscapesAreaDockSubview(key) {
 function openBloomscapesAreaManagerView(key) {
     if (key === 'assigned-items') return openManagerTableManagement('assigned-items');
     if (key === 'tables') return openManagerTableManagement();
-    const tabs = {eval2:MANAGER_EVAL_REPORTS_2_VIEW, hr:MANAGER_HR_COMMAND_VIEW, watchdog:MANAGER_RUNTIME_WATCHDOG_VIEW, 'production-schedule':MANAGER_PRODUCTION_SCHEDULE_VIEW};
+    const tabs = {hr:MANAGER_HR_COMMAND_VIEW, watchdog:MANAGER_RUNTIME_WATCHDOG_VIEW, 'production-schedule':MANAGER_PRODUCTION_SCHEDULE_VIEW};
     switchView('managers', {managerSubView:true});
     if (getCurrentVisibleViewId() === 'managers') setHomeTab(tabs[key]);
     return false;

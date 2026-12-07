@@ -93,7 +93,7 @@ function ensureStagingScheduleMounts() {
     }
 }
 
-const BLOOMSCAPES_SHELL_ROUTE_ALIASES = Object.freeze({__proto__:null, office:'moves', 'inventory-office':'moves', qc:'request'});
+const BLOOMSCAPES_SHELL_ROUTE_ALIASES = Object.freeze({__proto__:null, office:'moves', 'inventory-office':'moves', qc:'request', reports:'home'});
 
 const BLOOMSCAPES_FIELD_ENTRY_ROLES = Object.freeze({__proto__:null,manager:true,supervisor:true,foreman:true,crew:true});
 const BLOOMSCAPES_HOME_MODULES = Object.freeze([
@@ -108,23 +108,14 @@ const BLOOMSCAPES_HOME_MODULES = Object.freeze([
     {view:'docks', label:'Docks', icon:'ph-truck', action:"switchView('docks')"},
     {view:'hl-order', label:'PO Management', icon:'ph-package', action:"openBloomscapesDepartmentModule('hl-order','bloomscapes-replenishment')"},
     {view:'sales', label:'Sales & Marketing Studio', icon:'ph-handshake', action:"switchView('sales')"},
-    {view:'historical-requests', label:'Historical Requests', icon:'ph-clock-counter-clockwise', action:"switchView('historical-requests')"},
-    {view:'smart-moves', label:'Smart Sales & Move Intelligence', icon:'ph-trend-up', action:"switchView('smart-moves')"},
     {view:'borrowed-work', label:'Borrowed Help', icon:'ph-users', action:"switchView('borrowed-work')"},
     {view:'time-cards', label:'Time Cards', icon:'ph-clock', action:"switchView('time-cards')"},
     {view:'managers', label:'Managers', icon:'ph-users-three', action:"switchView('managers')"},
     {view:'messages', label:'Messages', icon:'ph-chat-circle-text', action:'openBloomscapesMessages()'},
     {view:'walkie', label:'Push to Talk', icon:'ph-microphone', action:"openBloomscapesComm('voice')"},
     {view:'request', label:'Que', icon:'ph-list-checks', action:"switchView('request')"},
-    {view:'reports', label:'Reports', icon:'ph-chart-bar', action:'openBloomscapesHomeReports()'},
     {view:'grower-inspections', label:'Production', icon:'ph-plant', action:"switchView('grower-inspections')"}
 ]);
-
-/** @returns {unknown} Opens the active Reports destination. */
-function openBloomscapesHomeReports() {
-    return getActiveEvalReportsAccess().scope === 'legacy'
-        ? openBloomscapesAreaManagerView('eval2') : switchView('reports');
-}
 
 /** @returns {void} Mounts the shared selector and reconciles available farms. */
 function mountBloomscapesFarmSelector() {
@@ -207,16 +198,15 @@ function mountDocksFilterDisclosure(view) {
     disclosure.append(summary, controls);
 }
 
-/** @param {object[]} base @param {object} smartMoves @returns {object[]} The Home registry for the current shell. */
-function getNavigationHomeModuleRegistry(base, smartMoves) {
+/** @param {object[]} base @returns {object[]} The Home registry for the current shell. */
+function getNavigationHomeModuleRegistry(base) {
     if (nativeAuthSessionActive) return BLOOMSCAPES_HOME_MODULES;
-    const retired = new Set(['sales-office', 'office', 'qc', 'production', 'sales-inventory']);
+    const retired = new Set(['sales-office', 'office', 'qc', 'production', 'sales-inventory', 'historical-requests', 'smart-moves', 'reports']);
     const modules = base.filter(module => !retired.has(module.view)).map(module =>
         module.view === 'sales' ? { ...module, label:'Sales & Marketing Studio' } : module);
     if (canAccessView('moves')) modules.push({
         view:'inventory-office', label:'Inventory Office', icon:'ph-storefront', action:'openInventoryOfficeView()'
     });
-    if (hasFullNavigationVisibility() || isAuthenticatedExecutiveUser('view_smart_moves')) modules.push(smartMoves);
     const role = getNavigationVisibilityIdentity()?.role;
     const dockRole = window.GncUserAccessControl?.normalizeRole?.(String(role || '').toLowerCase() === 'docks' ? 'dock' : role) === 'dock_office';
     if (!dockRole || hasFullNavigationVisibility()) return modules;
